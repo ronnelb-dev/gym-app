@@ -1,0 +1,74 @@
+# Screens and User Flows
+
+## Navigation model
+
+Bottom tabs: **Today**, **Train**, **Food**, **Progress**, and **Profile**. The active workout and rest timer are focused full-screen flows. When audio is active, show a compact player that opens the full player.
+
+## Screen inventory
+
+| Screen | Main content and actions |
+| --- | --- |
+| Welcome / guest start | Continue without account, sign in, create account; explain local-first behavior. |
+| Profile setup | Age (18+), height, weight, activity, formula factor (optional), goal, units. Allow skipping TDEE inputs. |
+| Today dashboard | Today's workout, start/resume actions, calorie summary, next routine, recent progress, active timer/audio indicators. |
+| Exercise library | Search; filter by muscle, equipment, movement category; browse offline catalog and custom exercises. |
+| Exercise detail | Name, target muscles, equipment, instructions, three-frame illustration sequence when available, add to routine or workout. |
+| Routine list/detail | View, start, duplicate, edit, archive; exercise order, target sets/reps, per-routine rest setting. |
+| Routine editor | Add/reorder/remove exercises, enter target sets/reps, choose routine rest override. |
+| Active workout | Current exercise, movement cue/art, previous result, set rows, reps/load/RPE inputs, set type, notes, complete set, skip/add exercise, finish workout. |
+| Rest timer | Remaining time derived from deadline, add/subtract 15 seconds, skip, cancel; permission warning when alerts cannot be scheduled. |
+| Workout summary | Duration, exercises, sets, volume where calculable, notes, detected records, save/close. |
+| Workout history/detail | Calendar/list, session detail, edit/delete, repeat as workout or save as routine. |
+| Progress | Workout frequency, volume trends, exercise history/records, optional body-weight trend. |
+| Food diary | Daily calories and nutrients, meal groups, add food, edit/delete log, date navigation. |
+| Food search/detail | Search bundle and custom foods, recent/favorites, per-100-g nutrients, enter consumed grams. |
+| Custom food editor | Name, source/brand note, per-100-g nutrients, save locally and optionally sync. |
+| TDEE and goal | Input profile data, activity level, optional formula factor, estimated BMR/TDEE, choose maintenance/deficit/surplus or custom target. |
+| Music library | Imported tracks, playlists, favorites, add/import, search, track actions. |
+| Playlist detail | Reorder/remove tracks, play queue, shuffle/repeat. |
+| Full audio player | Artwork if available, title/artist, seek, play/pause/next/previous, shuffle/repeat. |
+| Account and sync | Create/sign in, sync status, last sync, retry, sign out, link guest data, export/delete account. |
+| Settings | Units, default rest time, auto-start, alert permissions, audio settings, privacy, attribution, support, app version. |
+| Premium offer (later) | Subscription period, included monthly photo credits, renewal terms, restore purchases, manage subscription. |
+| Meal photo review (later) | Capture/select image, processing state, candidate foods and grams, confidence cues, editable result, save/discard. |
+| Video detail/player (later) | Local video selection and playback; exact supported formats and storage policy are a later design decision. |
+
+## Core flows
+
+### First use and optional account
+
+1. Welcome screen offers guest use, sign-in, and account creation.
+2. Guest user can skip profile details and begin exploring exercises.
+3. Onboarding collects only profile values required for selected features. TDEE is optional.
+4. Before a guest links an account, explain that local records will be uploaded for sync; preserve local data if the operation fails.
+
+### Create routine and complete a workout
+
+1. Open Train → create routine → search/add exercises → reorder and set targets.
+2. Optionally select a routine rest duration; otherwise use exercise override, then user default.
+3. Start routine. Active workout shows one exercise at a time with an alternate list view available.
+4. Enter reps, load, optional RPE, and set type; complete set.
+5. If auto-start is enabled, start rest and schedule/update the local notification.
+6. Adjust by ±15 seconds or skip. Continue to next set/exercise.
+7. Finish workout and review summary; session remains saved offline.
+
+### Log food and adjust calorie goal
+
+1. Open Food → search bundle or recent/custom food.
+2. Enter consumed grams; calculate nutrient amounts from per-100-g values.
+3. Review the meal's calories and key nutrients; save to today's diary.
+4. TDEE flow calculates an estimate when inputs exist. User chooses a target or enters a custom number; the daily dashboard compares food logs with that target.
+
+### Import and play local music
+
+1. Open Music → import using the operating-system file picker.
+2. Copy supported file into app-managed local storage and read available metadata.
+3. Add to a playlist or favorites and play.
+4. Audio continues in the background with system lock-screen controls; missing source files can be re-imported without affecting workout data.
+
+### Future photo-estimate flow
+
+1. Paid user selects or captures a meal photo and sees credit cost before submission.
+2. Backend verifies entitlement/credits and sends the image to the configured estimate provider.
+3. Return suggestions with uncertainty; let user edit food matches and grams.
+4. Save only after confirmation; discard the raw image and debit one credit per completed estimate (failed/invalid requests do not consume a credit).

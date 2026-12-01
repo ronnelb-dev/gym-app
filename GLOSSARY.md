@@ -1,0 +1,13 @@
+# Glossary
+
+- **Active workout**: A workout session currently being performed and logged.
+- **Activity factor**: The multiplier applied to estimated basal metabolic rate to estimate total daily energy expenditure.
+- **BMR**: Basal metabolic rate, the estimated energy used at rest.
+- **Food log**: A dated record of a food and the consumed amount, including a nutrient snapshot for historical accuracy.
+- **Local-first**: The device database is usable without network access and remains the primary source for day-to-day app behavior.
+- **RPE**: Rating of perceived exertion, an optional user-entered estimate of set effort.
+- **Routine**: A reusable ordered template of exercises and target set/repetition guidance.
+- **Set**: One logged performance of an exercise, including repetitions, load, optional RPE, and a set category.
+- **TDEE**: Total daily energy expenditure, an estimate of daily energy needs derived from BMR and an activity factor.
+- **Tombstone**: A sync record indicating that an entity was deleted, allowing deletion to propagate to another device.
+- **Workout session**: One dated performance of a routine or free-form workout.

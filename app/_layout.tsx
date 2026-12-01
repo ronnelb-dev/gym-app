@@ -1,10 +1,13 @@
 import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import * as Notifications from 'expo-notifications';
 import 'react-native-reanimated';
 
-import { useColorScheme } from '@/components/useColorScheme';
+import { getDatabase } from '@/lib/database';
+import { configureNotificationChannels } from '@/lib/restTimer';
+import { theme } from '@/constants/theme';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -20,6 +23,7 @@ export const unstable_settings = {
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
+  const [ready, setReady] = useState(false);
   const [loaded, error] = useFonts({
     SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
   });
@@ -30,12 +34,19 @@ export default function RootLayout() {
   }, [error]);
 
   useEffect(() => {
-    if (loaded) {
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
+    });
+    Promise.all([getDatabase(), configureNotificationChannels()]).then(() => setReady(true));
+  }, []);
+
+  useEffect(() => {
+    if (loaded && ready) {
       SplashScreen.hideAsync();
     }
-  }, [loaded]);
+  }, [loaded, ready]);
 
-  if (!loaded) {
+  if (!loaded || !ready) {
     return null;
   }
 
@@ -43,13 +54,15 @@ export default function RootLayout() {
 }
 
 function RootLayoutNav() {
-  const colorScheme = useColorScheme();
-
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <ThemeProvider value={DarkTheme}>
       <Stack>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="workout/[id]" options={{ headerShown: false }} />
+        <Stack.Screen name="exercise/[slug]" options={{ title: 'Exercise guide', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
+        <Stack.Screen name="exercise/select" options={{ title: 'Add exercise', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
+        <Stack.Screen name="routine/new" options={{ title: 'New routine', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
+        <Stack.Screen name="workout/summary" options={{ title: 'Workout complete', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
       </Stack>
     </ThemeProvider>
   );

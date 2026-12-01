@@ -1,0 +1,156 @@
+# Data Schema
+
+## Principles
+
+- Use UUID primary keys generated on the device so records can be created offline and later synced without ID remapping.
+- Store timestamps as UTC ISO-8601 / epoch milliseconds and retain a local date key for daily food summaries.
+- Keep canonical catalog data separate from user-owned data.
+- Store loads in kilograms internally and heights in centimeters; convert at the presentation boundary.
+- Keep nutrient quantities normalized to grams or milligrams per 100 g. Snapshot nutrient totals onto each food log.
+- Use `created_at`, `updated_at`, and `deleted_at` on syncable user data. A non-null `deleted_at` is a tombstone until every device has acknowledged it.
+- SQLite is the local runtime schema. Supabase Postgres mirrors syncable user-owned entities with `owner_id` and row-level security.
+
+## Local SQLite tables
+
+### `profile`
+
+One local profile per installation until an account is linked.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | TEXT PK | Stable local UUID. |
+| `owner_id` | TEXT NULL | Supabase auth user ID after linking. |
+| `display_name` | TEXT NULL | Optional. |
+| `age_years` | INTEGER NULL | User-entered age for TDEE; avoid collecting full birth date for this feature. |
+| `formula_factor` | TEXT NULL | `male`, `female`, or null; user-selected calculator factor, not a gender identity field. |
+| `height_cm` | REAL NULL | Current height. |
+| `activity_level` | TEXT NULL | Enum: sedentary, light, moderate, high, very_high. |
+| `weight_unit` | TEXT | `kg` or `lb`; default `kg`. |
+| `height_unit` | TEXT | `cm` or `ft_in`; default `cm`. |
+| `default_rest_seconds` | INTEGER | Default 90; allowed 15–900. |
+| `auto_start_rest` | INTEGER | Boolean; default true. |
+| `created_at`, `updated_at` | TEXT | UTC timestamps. |
+
+### Exercise and routine catalog
+
+#### `exercises`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | TEXT PK | UUID for custom entries; stable source ID for imported catalog where possible. |
+| `source_key` | TEXT NULL | External catalog key. |
+| `owner_id` | TEXT NULL | Null for bundled catalog; set for custom exercises. |
+| `name` | TEXT | Display name. |
+| `description` | TEXT NULL | Instructions. |
+| `primary_muscles_json` | TEXT | JSON array. |
+| `secondary_muscles_json` | TEXT | JSON array. |
+| `equipment_json` | TEXT | JSON array. |
+| `movement_category` | TEXT NULL | Push, pull, hinge, squat, carry, core, other. |
+| `rest_seconds_override` | INTEGER NULL | Optional per-exercise default. |
+| `attribution` | TEXT NULL | Creator/source credit. |
+| `license_id` | TEXT NULL | e.g. CC BY-SA 4.0 for artwork source. |
+| `is_custom` | INTEGER | Boolean. |
+| sync timestamps | TEXT | Only user-owned/custom rows sync. |
+
+#### `exercise_media`
+
+`id` PK, `exercise_id` FK, `sequence_index`, `local_asset_key`, `media_type`, `attribution`, `license_id`. Seed three illustration frames per source exercise when present. Bundle catalog media locally; custom media remains on-device unless the user explicitly opts to sync it.
+
+#### `routines`
+
+`id` PK, `owner_id`, `name`, `notes`, `rest_seconds_override` nullable, `archived_at`, timestamps, `deleted_at`.
+
+#### `routine_exercises`
+
+`id` PK, `routine_id` FK, `exercise_id` FK, `position`, `target_sets` nullable, `target_reps_min` nullable, `target_reps_max` nullable, `rest_seconds_override` nullable, `notes`, timestamps, `deleted_at`.
+
+### Workout records
+
+#### `workout_sessions`
+
+`id` PK, `owner_id`, `routine_id` nullable, `name`, `status` (`active`, `completed`, `discarded`), `started_at`, `ended_at` nullable, `notes`, timestamps, `deleted_at`.
+
+#### `workout_exercises`
+
+`id` PK, `session_id` FK, `exercise_id` nullable, `exercise_name_snapshot`, `position`, `notes`, `started_at`, `completed_at` nullable, timestamps, `deleted_at`. Snapshot name preserves readable history if an exercise is later removed.
+
+#### `set_entries`
+
+`id` PK, `workout_exercise_id` FK, `set_index`, `set_type` (`warmup`, `working`, `drop`, `other`), `reps` nullable, `load_kg` nullable, `rpe` nullable, `duration_seconds` nullable, `distance_meters` nullable, `is_completed`, `completed_at` nullable, `notes`, timestamps, `deleted_at`.
+
+#### `active_rest_timer`
+
+Device-local singleton: `id`, `session_id`, `set_entry_id`, `status` (`running`, `paused`, `finished`, `skipped`), `duration_seconds`, `end_at_utc` nullable, `paused_remaining_seconds` nullable, `notification_id` nullable, `updated_at`. Never sync the active countdown between devices.
+
+### Food and goals
+
+#### `foods`
+
+`id` PK, `owner_id` nullable, `source` (`usda`, `custom`), `source_food_id` nullable, `name`, `brand` nullable, `serving_description` nullable, `is_custom`, `is_favorite`, timestamps, `deleted_at`.
+
+#### `food_nutrients`
+
+`food_id` FK, `nutrient_key`, `amount_per_100g`, `unit`, `source_label` nullable. Composite PK: (`food_id`, `nutrient_key`). Seed at least energy_kcal, protein_g, carbohydrate_g, fat_g, fiber_g, sugar_g, sodium_mg; permit additional source nutrients.
+
+#### `food_logs`
+
+`id` PK, `owner_id`, `food_id` nullable, `food_name_snapshot`, `brand_snapshot` nullable, `consumed_grams`, `meal_type` (`breakfast`, `lunch`, `dinner`, `snack`, `other`), `consumed_at`, `local_date`, `notes`, `source_kind` (`manual`, future `photo_estimate`), timestamps, `deleted_at`.
+
+#### `food_log_nutrients`
+
+`food_log_id` FK, `nutrient_key`, `amount`, `unit`; composite PK (`food_log_id`, `nutrient_key`). Snapshot totals for the logged grams.
+
+#### `weight_entries`
+
+`id` PK, `owner_id`, `weight_kg`, `measured_at`, `notes` nullable, timestamps, `deleted_at`.
+
+#### `nutrition_goals`
+
+`id` PK, `owner_id`, `goal_type`, `daily_energy_target_kcal`, `starts_on`, `ends_on` nullable, `source` (`tdee_estimate`, `manual`), `calculation_inputs_json` nullable, `formula_version` nullable, `estimated_at` nullable, timestamps, `deleted_at`.
+
+### Audio
+
+#### `audio_tracks`
+
+Device-local only: `id`, `local_file_uri`, `title`, `artist`, `album`, `duration_ms`, `artwork_uri`, `is_favorite`, `last_seen_at`. Do not upload file bytes or device-specific URIs.
+
+#### `playlists` and `playlist_tracks`
+
+`playlists`: `id`, `name`, timestamps. `playlist_tracks`: `playlist_id`, `track_id`, `position`; composite PK. Playlist definitions may be synced only when tracks can be matched locally; unresolved tracks appear as unavailable and can be relinked.
+
+### Future AI and sync metadata
+
+#### `photo_estimates` (later phase)
+
+`id`, `owner_id`, `food_log_id` nullable, `status`, `provider`, `model_version`, `estimated_at`, `reviewed_at`, `credit_cost`, `confidence_json`, `raw_image_retained` (always false). Do not store a raw image path or binary. Enforce entitlement and credit balance server-side.
+
+#### `subscription_entitlements` (later phase, server-owned)
+
+`owner_id`, `product_id`, `status`, `store` (`app_store`, `play_store`), `current_period_start`, `current_period_end`, `store_transaction_reference`, `last_verified_at`, `updated_at`. Backend/store verification is authoritative; the mobile client may cache entitlement for presentation but cannot grant itself access.
+
+#### `ai_credit_ledger` (later phase, server-owned)
+
+`id` PK, `owner_id`, `idempotency_key` unique, `estimate_id` nullable, `credit_delta`, `reason` (`monthly_grant`, `estimate_success`, `refund`, `adjustment`), `period_start`, `period_end`, `created_at`. Derive balance from ledger or maintain a transactionally updated balance; never trust a client-supplied remaining-credit count.
+
+#### `sync_queue`
+
+`id`, `entity_type`, `entity_id`, `operation`, `payload_version`, `queued_at`, `attempt_count`, `last_error_code` nullable. Store retryable metadata; avoid duplicating sensitive payloads when row data can be read from SQLite.
+
+#### `sync_state`
+
+`entity_type`, `last_successful_cursor`, `last_successful_sync_at`, `device_id`; one row per synced collection/device.
+
+## Indexes and constraints
+
+- Index `workout_sessions(started_at)`, `workout_exercises(session_id, position)`, `set_entries(workout_exercise_id, set_index)`, `food_logs(local_date, consumed_at)`, `food_logs(food_id)`, `weight_entries(measured_at)`, and `routine_exercises(routine_id, position)`.
+- Unique source key for bundled catalog exercises; unique (`food_id`, `nutrient_key`) and (`food_log_id`, `nutrient_key`).
+- Validate positive duration/amounts; allow zero load for bodyweight-only sets, but never negative load, reps, grams, or energy.
+- Enable SQLite foreign keys. Use transactional migrations and seed versioning.
+
+## Remote schema and sync
+
+- Mirror syncable user-owned rows in Supabase Postgres with UUID IDs and `owner_id` referencing the authenticated user.
+- Enable row-level security on every user table. Policies restrict select/insert/update/delete to rows where `owner_id = auth.uid()`.
+- Bundled exercise and USDA food data are versioned public catalog data, not copied to user tables. Custom rows and logs are user-owned.
+- Sync via a local outbox and idempotent upserts. Use per-row `updated_at` and server `updated_at`; tombstones propagate deletions. For concurrently edited scalar records, newest `updated_at` wins; append-only workout sets and food log entries remain separate rows.
+- Media bytes, audio files, raw meal photos, and active timer state are excluded from cloud sync.
