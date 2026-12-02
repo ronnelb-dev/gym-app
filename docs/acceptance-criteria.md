@@ -33,7 +33,11 @@ These scenarios define what implementation and QA must verify. They are not a cl
 - Editing grams updates all nutrient totals; changing catalog data does not alter an existing food-log snapshot.
 - Custom foods work offline and can be edited/deleted without corrupting old logs.
 - TDEE calculation uses stored profile inputs and versioned activity factor; skipped formula factor permits manual goal entry.
-- Result is labeled estimate and target remains editable.
+- Mifflin–St Jeor uses the original published coefficients; age below 18, missing, non-finite, and non-positive inputs cannot produce an estimate.
+- Result is labeled estimate. Maintenance uses estimated TDEE, deficit suggests 90%, surplus suggests 105%, and targets remain editable.
+- Default macro split is 30/45/25; percentages must total 100 and derive protein/carbohydrate grams at 4 kcal/g and fat at 9 kcal/g. Manual mode stores all three gram targets and changing calories does not change them.
+- Changing profile inputs does not silently change the active goal; saving a reviewed goal versions it by effective date and retains its calculation inputs.
+- Food diary shows remaining calories against the selected target and labels the intake difference from maintenance TDEE as an estimate.
 - Food diary totals are correct across meal categories, dates, timezone boundaries, and deleted entries.
 
 ## Audio playback

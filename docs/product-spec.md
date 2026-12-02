@@ -80,9 +80,11 @@ Kinetrek combines exercise guidance, routine planning, workout logging, rest tim
 - Food entry supports search, recent foods, favorites, custom foods, serving amount in grams, and meal/time category.
 - Core nutrients: energy (kcal), protein, carbohydrate, fat, fiber, sugar, and sodium. Display other source nutrients on food detail when available.
 - Store nutrition as per-100-gram values and snapshot actual nutrients onto each food log so later catalog updates do not rewrite past intake.
-- Bundled USDA FoodData Central subset is searchable offline. Custom food creation covers items missing from the bundle.
+- Bundle the USDA FoodData Central SR Legacy April 2018 food catalog with the core nutrients, source IDs, source release, and source citation; search it without connectivity. Custom food creation covers items missing from the bundle.
 - TDEE inputs: age, height, weight, activity category, and user-selected Mifflin–St Jeor formula factor. Provide a skip path and allow the user to enter an independent calorie target.
-- TDEE is a starting estimate; show the inputs and allow an editable target. Do not label it as precise measurement or medical guidance.
+- Use the original Mifflin–St Jeor equation and a versioned five-level activity factor table. Store the input snapshot and formula/activity versions with every calculated goal. Provide editable 10% deficit and 5% surplus suggestions; preserve a goal when profile inputs change until the user explicitly saves a new one.
+- Default macro goals to a 30% protein / 45% carbohydrate / 25% fat split. Users can edit percentages or switch the entire macro target set to manual grams. Percentage mode recalculates grams when energy changes; manual grams remain fixed.
+- TDEE is a starting estimate; show the inputs, goal progress, and a clearly labeled estimate of intake difference from maintenance. Do not label it as precise measurement or medical guidance.
 - Weight check-ins are optional and used for trend display, not required to use calorie logging.
 
 ### Accounts and sync

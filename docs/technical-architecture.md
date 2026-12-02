@@ -44,12 +44,16 @@
 - Nutrients are values per 100 g. For a log amount `g`, compute `logged nutrient = per-100g nutrient * g / 100` using decimal-safe arithmetic and a consistent display-rounding policy.
 - Snapshot computed values into `food_log_nutrients`; a catalog refresh does not silently change historical diaries.
 - Custom food editor writes equivalent per-100-g values. Keep units explicit per nutrient.
+- Display kcal and mg as whole numbers and gram values to one decimal place; retain unrounded numeric snapshots in SQLite.
+- Food diary reports progress against the selected intake target separately from estimated intake difference against maintenance TDEE.
 
 ## TDEE calculation boundary
 
 - Calculation is a pure domain function: profile inputs → BMR estimate → activity-adjusted TDEE → editable suggested target.
-- Use Mifflin–St Jeor with the user's optional formula factor, age, height in cm, and mass in kg, then multiply by the selected activity factor.
-- Activity levels and multipliers live in a versioned configuration table so they can be explained and revised without altering historical goals.
+- Use the original Mifflin–St Jeor coefficients with the user's optional formula factor, age, height in cm, and mass in kg: `10 × kg + 6.25 × cm − 5 × age + 5` or `−161` for the selected formula factor.
+- Version the activity multipliers: sedentary `1.2`, light `1.375`, moderate `1.55`, high `1.725`, very high `1.9`. Store the selected factor and formula versions on the goal record.
+- Maintenance target is TDEE; deficit and surplus suggestions are 90% and 105% of TDEE, rounded to the nearest 10 kcal and editable. Manual targets do not require calculator inputs.
+- An editable 30/45/25 protein/carbohydrate/fat split converts calories to grams at 4/4/9 kcal per gram. Manual gram targets are independent of later calorie edits.
 - Keep the formula factor separate from gender identity. Allow skip/manual target. Store calculation inputs and timestamp on the goal record if auditability is desired.
 
 ## Future AI service interface

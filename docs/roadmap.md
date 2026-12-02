@@ -18,9 +18,9 @@ Implementation phases below are build order, not separate public releases. The f
 
 ## Phase 2: Nutrition and optional sync
 
-- Bundled USDA food subset, custom food editor, gram-based food diary, nutrient summaries.
-- Profile, TDEE estimate, editable energy target, weight check-ins.
-- Optional account creation, guest-data linking, offline outbox sync, conflict handling, export/account deletion.
+- Offline USDA food catalog, custom food editor, gram-based diary, nutrient snapshots and summaries.
+- Profile inputs, versioned TDEE estimate, editable energy and macro targets; weigh-in history remains a later optional addition.
+- Optional account creation, guest-data linking, offline outbox sync, conflict handling, export/account deletion remain a distinct follow-on before v1 ships.
 
 ## Phase 3: Local music
 

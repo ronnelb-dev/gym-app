@@ -24,8 +24,8 @@ export function Label({ children }: { children: ReactNode }) {
   return <Text style={styles.label}>{children}</Text>;
 }
 
-export function Field({ label, value, onChangeText, keyboardType = 'default', placeholder }: { label: string; value: string; onChangeText: (value: string) => void; keyboardType?: 'default' | 'numeric' | 'decimal-pad'; placeholder?: string }) {
-  return <View style={styles.field}><Text style={styles.fieldLabel}>{label}</Text><TextInput value={value} onChangeText={onChangeText} keyboardType={keyboardType} placeholder={placeholder} placeholderTextColor={theme.muted} style={styles.input} /></View>;
+export function Field({ label, value, onChangeText, keyboardType = 'default', placeholder, containerStyle }: { label: string; value: string; onChangeText: (value: string) => void; keyboardType?: 'default' | 'numeric' | 'decimal-pad'; placeholder?: string; containerStyle?: object }) {
+  return <View style={[styles.field, containerStyle]}><Text style={styles.fieldLabel}>{label}</Text><TextInput value={value} onChangeText={onChangeText} keyboardType={keyboardType} placeholder={placeholder} placeholderTextColor={theme.muted} style={styles.input} /></View>;
 }
 
 export function EmptyState({ title, body }: { title: string; body: string }) {

@@ -64,6 +64,10 @@ function RootLayoutNav() {
         <Stack.Screen name="exercise/select" options={{ title: 'Add exercise', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
         <Stack.Screen name="routine/new" options={{ title: 'New routine', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
         <Stack.Screen name="workout/summary" options={{ title: 'Workout complete', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
+        <Stack.Screen name="food/search" options={{ title: 'Add food', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
+        <Stack.Screen name="food/log" options={{ title: 'Food entry', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
+        <Stack.Screen name="food/custom" options={{ title: 'Custom food', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
+        <Stack.Screen name="food/tdee" options={{ title: 'TDEE & goals', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
       </Stack>
     </ThemeProvider>
   );

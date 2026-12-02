@@ -5,6 +5,8 @@
 - **Custom exercise**: A user-created exercise stored in the local exercise library, with its own name, movement details, and optional rest default.
 - **BMR**: Basal metabolic rate, the estimated energy used at rest.
 - **Food log**: A dated record of a food and the consumed amount, including a nutrient snapshot for historical accuracy.
+- **Nutrition goal**: An effective-dated daily energy and macro target, entered manually or created from a TDEE estimate.
+- **Macro split**: The percentage of a daily calorie target assigned to protein, carbohydrate, and fat; it can be converted to gram targets.
 - **Local-first**: The device database is usable without network access and remains the primary source for day-to-day app behavior.
 - **RPE**: Rating of perceived exertion, an optional user-entered estimate of set effort.
 - **Routine**: A reusable ordered template of exercises and target set/repetition guidance.

@@ -1,6 +1,9 @@
 import * as SQLite from 'expo-sqlite';
 
 import { migrateWorkoutDatabase } from '@/lib/workoutMigrations';
+import { createLocalId } from '@/lib/ids';
+
+export { createLocalId } from '@/lib/ids';
 
 let databasePromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -16,8 +19,4 @@ async function openAndPrepareDatabase() {
   await db.runAsync('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)', 'default_rest_seconds', '90');
   await db.runAsync('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)', 'auto_start_rest', 'true');
   return db;
-}
-
-export function createLocalId() {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }

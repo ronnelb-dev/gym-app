@@ -12,9 +12,9 @@
 
 ## Local SQLite tables
 
-### `profile`
+### `nutrition_profile`
 
-One local profile per installation until an account is linked.
+One local nutrition profile per installation until an account is linked. Workout defaults stay in `app_settings`.
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -24,11 +24,10 @@ One local profile per installation until an account is linked.
 | `age_years` | INTEGER NULL | User-entered age for TDEE; avoid collecting full birth date for this feature. |
 | `formula_factor` | TEXT NULL | `male`, `female`, or null; user-selected calculator factor, not a gender identity field. |
 | `height_cm` | REAL NULL | Current height. |
+| `weight_kg` | REAL NULL | Current weight for TDEE; no weigh-in history in this slice. |
 | `activity_level` | TEXT NULL | Enum: sedentary, light, moderate, high, very_high. |
 | `weight_unit` | TEXT | `kg` or `lb`; default `kg`. |
 | `height_unit` | TEXT | `cm` or `ft_in`; default `cm`. |
-| `default_rest_seconds` | INTEGER | Default 90; allowed 15–900. |
-| `auto_start_rest` | INTEGER | Boolean; default true. |
 | `created_at`, `updated_at` | TEXT | UTC timestamps. |
 
 ### Exercise and routine catalog
@@ -86,7 +85,7 @@ Device-local singleton: `id`, `session_id`, `set_entry_id`, `status` (`running`,
 
 #### `foods`
 
-`id` PK, `owner_id` nullable, `source` (`usda`, `custom`), `source_food_id` nullable, `name`, `brand` nullable, `serving_description` nullable, `is_custom`, `is_favorite`, timestamps, `deleted_at`.
+`id` PK, `owner_id` nullable, `source` (`usda`, `custom`), `source_food_id` nullable, `name`, `brand` nullable, `serving_description` nullable, `is_custom`, `is_favorite`, timestamps, `deleted_at`. Bundled IDs use `usda-<fdcId>` and are seeded idempotently from the catalog release.
 
 #### `food_nutrients`
 
@@ -106,7 +105,7 @@ Device-local singleton: `id`, `session_id`, `set_entry_id`, `status` (`running`,
 
 #### `nutrition_goals`
 
-`id` PK, `owner_id`, `goal_type`, `daily_energy_target_kcal`, `starts_on`, `ends_on` nullable, `source` (`tdee_estimate`, `manual`), `calculation_inputs_json` nullable, `formula_version` nullable, `estimated_at` nullable, timestamps, `deleted_at`.
+`id` PK, `owner_id`, `goal_type` (`maintenance`, `deficit`, `surplus`, `custom`), `daily_energy_target_kcal`, `macro_mode` (`percentage_split`, `manual_grams`), `protein_target_g`, `carbohydrate_target_g`, `fat_target_g`, `protein_percent`, `carbohydrate_percent`, `fat_percent`, `starts_on`, `ends_on` nullable, `source` (`tdee_estimate`, `manual`), `calculation_inputs_json` nullable, `formula_version` nullable, `activity_factor_version` nullable, `estimated_at` nullable, timestamps, `deleted_at`.
 
 ### Audio
 

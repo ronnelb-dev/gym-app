@@ -20,10 +20,10 @@ Bottom tabs: **Today**, **Train**, **Food**, **Progress**, and **Profile**. The 
 | Workout summary | Duration, exercises, sets, volume where calculable, notes, detected records, save/close. |
 | Workout history/detail | Calendar/list, session detail, edit/delete, repeat as workout or save as routine. |
 | Progress | Workout frequency, volume trends, exercise history/records, optional body-weight trend. |
-| Food diary | Daily calories and nutrients, meal groups, add food, edit/delete log, date navigation. |
-| Food search/detail | Search bundle and custom foods, recent/favorites, per-100-g nutrients, enter consumed grams. |
-| Custom food editor | Name, source/brand note, per-100-g nutrients, save locally and optionally sync. |
-| TDEE and goal | Input profile data, activity level, optional formula factor, estimated BMR/TDEE, choose maintenance/deficit/surplus or custom target. |
+| Food diary | Daily calories and nutrients, meal groups, add food, edit/delete log, date navigation, progress to goal and estimated difference from maintenance TDEE. |
+| Food search/detail | Offline USDA/custom search, recent/favorites, per-100-g nutrients, enter consumed grams and review scaled values. |
+| Custom food editor | Name, source/brand note, required calories and optional per-100-g nutrients, saved locally. |
+| TDEE and goal | Input profile data and units, activity level, optional formula factor, estimated BMR/TDEE, editable 10% deficit / 5% surplus suggestions, or manual target. |
 | Music library | Imported tracks, playlists, favorites, add/import, search, track actions. |
 | Playlist detail | Reorder/remove tracks, play queue, shuffle/repeat. |
 | Full audio player | Artwork if available, title/artist, seek, play/pause/next/previous, shuffle/repeat. |
@@ -54,10 +54,10 @@ Bottom tabs: **Today**, **Train**, **Food**, **Progress**, and **Profile**. The 
 
 ### Log food and adjust calorie goal
 
-1. Open Food → search bundle or recent/custom food.
-2. Enter consumed grams; calculate nutrient amounts from per-100-g values.
-3. Review the meal's calories and key nutrients; save to today's diary.
-4. TDEE flow calculates an estimate when inputs exist. User chooses a target or enters a custom number; the daily dashboard compares food logs with that target.
+1. Open Food → search the offline USDA bundle, recent foods, favorites, or custom food.
+2. Enter consumed grams and meal/date/time; preview scaled nutrient values before saving.
+3. Review daily nutrient totals and remaining calories against the active goal. When calculator inputs exist, also show the estimated intake difference from maintenance TDEE.
+4. Set a TDEE-based goal or skip the calculator and use a manual calorie target. Select the 30/45/25 macro percentage split, edit it, or switch to manual macro grams.
 
 ### Import and play local music
 

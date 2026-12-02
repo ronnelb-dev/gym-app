@@ -146,10 +146,112 @@ async function migrateFromV1(db: MigrationDatabase) {
   `);
 }
 
+async function migrateFromV2(db: MigrationDatabase) {
+  await db.execAsync(`
+    CREATE TABLE nutrition_profile (
+      id TEXT PRIMARY KEY NOT NULL,
+      owner_id TEXT,
+      age_years INTEGER,
+      formula_factor TEXT CHECK (formula_factor IN ('male', 'female') OR formula_factor IS NULL),
+      height_cm REAL,
+      weight_kg REAL,
+      activity_level TEXT CHECK (activity_level IN ('sedentary', 'light', 'moderate', 'high', 'very_high') OR activity_level IS NULL),
+      weight_unit TEXT NOT NULL DEFAULT 'kg' CHECK (weight_unit IN ('kg', 'lb')),
+      height_unit TEXT NOT NULL DEFAULT 'cm' CHECK (height_unit IN ('cm', 'ft_in')),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE foods (
+      id TEXT PRIMARY KEY NOT NULL,
+      owner_id TEXT,
+      source TEXT NOT NULL CHECK (source IN ('usda', 'custom')),
+      source_food_id TEXT,
+      name TEXT NOT NULL,
+      brand TEXT,
+      serving_description TEXT,
+      is_custom INTEGER NOT NULL DEFAULT 0 CHECK (is_custom IN (0, 1)),
+      is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT,
+      UNIQUE (source, source_food_id)
+    );
+
+    CREATE TABLE food_nutrients (
+      food_id TEXT NOT NULL REFERENCES foods(id) ON DELETE CASCADE,
+      nutrient_key TEXT NOT NULL,
+      amount_per_100g REAL NOT NULL CHECK (amount_per_100g >= 0),
+      unit TEXT NOT NULL CHECK (unit IN ('kcal', 'g', 'mg')),
+      source_label TEXT,
+      PRIMARY KEY (food_id, nutrient_key)
+    );
+
+    CREATE TABLE food_logs (
+      id TEXT PRIMARY KEY NOT NULL,
+      owner_id TEXT,
+      food_id TEXT REFERENCES foods(id) ON DELETE SET NULL,
+      food_name_snapshot TEXT NOT NULL,
+      brand_snapshot TEXT,
+      consumed_grams REAL NOT NULL CHECK (consumed_grams > 0),
+      meal_type TEXT NOT NULL CHECK (meal_type IN ('breakfast', 'lunch', 'dinner', 'snack', 'other')),
+      consumed_at TEXT NOT NULL,
+      local_date TEXT NOT NULL,
+      notes TEXT,
+      source_kind TEXT NOT NULL DEFAULT 'manual' CHECK (source_kind IN ('manual', 'photo_estimate')),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    );
+
+    CREATE TABLE food_log_nutrients (
+      food_log_id TEXT NOT NULL REFERENCES food_logs(id) ON DELETE CASCADE,
+      nutrient_key TEXT NOT NULL,
+      amount REAL NOT NULL CHECK (amount >= 0),
+      unit TEXT NOT NULL CHECK (unit IN ('kcal', 'g', 'mg')),
+      PRIMARY KEY (food_log_id, nutrient_key)
+    );
+
+    CREATE TABLE nutrition_goals (
+      id TEXT PRIMARY KEY NOT NULL,
+      owner_id TEXT,
+      goal_type TEXT NOT NULL CHECK (goal_type IN ('maintenance', 'deficit', 'surplus', 'custom')),
+      daily_energy_target_kcal REAL NOT NULL CHECK (daily_energy_target_kcal > 0),
+      macro_mode TEXT NOT NULL CHECK (macro_mode IN ('percentage_split', 'manual_grams')),
+      protein_target_g REAL NOT NULL CHECK (protein_target_g >= 0),
+      carbohydrate_target_g REAL NOT NULL CHECK (carbohydrate_target_g >= 0),
+      fat_target_g REAL NOT NULL CHECK (fat_target_g >= 0),
+      protein_percent REAL,
+      carbohydrate_percent REAL,
+      fat_percent REAL,
+      starts_on TEXT NOT NULL,
+      ends_on TEXT,
+      source TEXT NOT NULL CHECK (source IN ('tdee_estimate', 'manual')),
+      calculation_inputs_json TEXT,
+      formula_version TEXT,
+      activity_factor_version TEXT,
+      estimated_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT,
+      CHECK (
+        (macro_mode = 'percentage_split' AND protein_percent IS NOT NULL AND carbohydrate_percent IS NOT NULL AND fat_percent IS NOT NULL
+          AND protein_percent + carbohydrate_percent + fat_percent = 100)
+        OR macro_mode = 'manual_grams'
+      )
+    );
+
+    CREATE INDEX foods_name_idx ON foods(name COLLATE NOCASE) WHERE deleted_at IS NULL;
+    CREATE INDEX food_logs_date_meal_idx ON food_logs(local_date, consumed_at) WHERE deleted_at IS NULL;
+    CREATE INDEX food_logs_food_idx ON food_logs(food_id) WHERE deleted_at IS NULL;
+    CREATE INDEX nutrition_goals_period_idx ON nutrition_goals(starts_on, ends_on) WHERE deleted_at IS NULL;
+  `);
+}
+
 export async function migrateWorkoutDatabase(db: MigrationDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   let version = row?.user_version ?? 0;
-  if (version > 2) throw new Error(`Workout database version ${version} is newer than this app supports.`);
+  if (version > 3) throw new Error(`Workout database version ${version} is newer than this app supports.`);
 
   if (version === 0) {
     await db.withTransactionAsync(async () => {
@@ -163,6 +265,14 @@ export async function migrateWorkoutDatabase(db: MigrationDatabase): Promise<voi
     await db.withTransactionAsync(async () => {
       await migrateFromV1(db);
       await db.execAsync('PRAGMA user_version = 2');
+    });
+    version = 2;
+  }
+
+  if (version === 2) {
+    await db.withTransactionAsync(async () => {
+      await migrateFromV2(db);
+      await db.execAsync('PRAGMA user_version = 3');
     });
   }
 }
