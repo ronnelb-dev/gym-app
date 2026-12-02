@@ -4,6 +4,7 @@
 - **Activity factor**: The multiplier applied to estimated basal metabolic rate to estimate total daily energy expenditure.
 - **Custom exercise**: A user-created exercise stored in the local exercise library, with its own name, movement details, and optional rest default.
 - **BMR**: Basal metabolic rate, the estimated energy used at rest.
+- **Local backup**: A versioned, portable copy of user-created data and records stored on the device; bundled catalogs and transient timer state are excluded.
 - **Food log**: A dated record of a food and the consumed amount, including a nutrient snapshot for historical accuracy.
 - **Custom food**: A food record created or edited by the user, with nutrition values entered per 100 g and stored locally.
 - **Nutrition goal**: An effective-dated daily energy and macro target, entered manually or created from a TDEE estimate.

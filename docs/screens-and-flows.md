@@ -29,6 +29,7 @@ Bottom tabs: **Today**, **Train**, **Food**, **Progress**, and **Profile**. The 
 | Full audio player | Artwork if available, title/artist, seek, play/pause/next/previous, shuffle/repeat. |
 | Account and sync | Create/sign in, sync status, last sync, retry, sign out, link guest data, export/delete account. |
 | Settings | Units, default rest time, auto-start, alert permissions, audio settings, privacy, attribution, support, app version. |
+| Backup & restore | Export local user data to a versioned JSON file or validate and restore a selected file after explicit replacement confirmation. |
 | Premium offer (later) | Subscription period, included monthly photo credits, renewal terms, restore purchases, manage subscription. |
 | Meal photo review (later) | Capture/select image, processing state, candidate foods and grams, confidence cues, editable result, save/discard. |
 | Video detail/player (later) | Local video selection and playback; exact supported formats and storage policy are a later design decision. |
@@ -65,6 +66,13 @@ Bottom tabs: **Today**, **Train**, **Food**, **Progress**, and **Profile**. The 
 2. Copy supported file into app-managed local storage and read available metadata.
 3. Add to a playlist or favorites and play.
 4. Audio continues in the background with system lock-screen controls; missing source files can be re-imported without affecting workout data.
+
+### Back up and restore local data
+
+1. Open Profile → Backup & restore and review the included personal data.
+2. Create a JSON backup and save it through the operating system's share sheet.
+3. To restore, select a backup file. The app checks its format and version before asking to replace current local data.
+4. Confirm replacement. The app restores all records in one transaction and keeps bundled exercise/food catalogs on the device. A failed restore leaves existing data intact.
 
 ### Future photo-estimate flow
 

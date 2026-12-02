@@ -153,3 +153,10 @@ Device-local only: `id`, `local_file_uri`, `title`, `artist`, `album`, `duration
 - Bundled exercise and USDA food data are versioned public catalog data, not copied to user tables. Custom rows and logs are user-owned.
 - Sync via a local outbox and idempotent upserts. Use per-row `updated_at` and server `updated_at`; tombstones propagate deletions. For concurrently edited scalar records, newest `updated_at` wins; append-only workout sets and food log entries remain separate rows.
 - Media bytes, audio files, raw meal photos, and active timer state are excluded from cloud sync.
+
+## Local backup format
+
+- Export a versioned JSON envelope (`format: kinetrek-local-backup`, `version: 1`) containing routines, workout history, custom exercises and foods, nutrition profile, food diary snapshots, nutrition goals, favorite IDs for bundled foods, and the two workout-default settings.
+- Omit `owner_id`, bundled exercise/USDA catalog rows and nutrients, catalog seed-version settings, active rest timer state, notification identifiers, credentials, and device file URIs.
+- Preserve record IDs, tombstones, timestamps, and nutrient snapshots so restored history remains stable and does not duplicate on repeated restore.
+- Parse and validate the full file before prompting for replacement. Apply replacement in one SQLite transaction; rollback on any schema or foreign-key error.
