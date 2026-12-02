@@ -1,11 +1,28 @@
 import { getDatabase, createLocalId } from '@/lib/database';
 import type { CatalogExercise } from '@/lib/exercises';
+import { prepareSetEntry, type SetType } from '@/lib/workoutRules';
+
+export type ExerciseInput = Pick<CatalogExercise, 'slug' | 'name'> & Partial<Pick<CatalogExercise, 'primaryMuscle' | 'secondaryMuscles' | 'equipment' | 'localFrames'>> & {
+  description?: string;
+  id?: string;
+  isCustom?: boolean;
+};
+
+export type RoutineExerciseInput = ExerciseInput & {
+  targetSets?: number | null;
+  targetRepsMin?: number | null;
+  targetRepsMax?: number | null;
+  restOverrideSeconds?: number | null;
+  notes?: string | null;
+};
 
 export type Routine = {
   id: string;
   name: string;
   exercise_count: number;
   rest_override_seconds: number | null;
+  archived_at: string | null;
+  notes: string | null;
 };
 
 export type WorkoutSession = {
@@ -18,104 +35,337 @@ export type WorkoutSession = {
   set_count: number;
 };
 
+export type SetEntry = {
+  id: string;
+  set_index: number;
+  set_type: SetType;
+  reps: number | null;
+  load_kg: number | null;
+  rpe: number | null;
+  notes: string | null;
+  is_completed: number;
+  completed_at: string | null;
+};
+
 export type WorkoutExercise = {
   id: string;
   session_id: string;
+  exercise_id: string | null;
   exercise_slug: string;
   exercise_name_snapshot: string;
   rest_override_seconds: number | null;
+  routine_rest_override_seconds: number | null;
   position: number;
-  sets: Array<{
-    id: string;
-    set_index: number;
-    reps: number;
-    load_kg: number;
-    rpe: number | null;
-    completed_at: string;
-  }>;
+  target_sets: number | null;
+  target_reps_min: number | null;
+  target_reps_max: number | null;
+  notes: string | null;
+  primary_muscle: string | null;
+  sets: SetEntry[];
+  last_set: Pick<SetEntry, 'reps' | 'load_kg' | 'rpe' | 'set_type' | 'notes'> | null;
 };
 
-export async function createRoutine(name: string, exercises: CatalogExercise[], restOverrideSeconds?: number | null) {
+type CustomExerciseRow = {
+  id: string;
+  name: string;
+  description: string | null;
+  primary_muscles_json: string;
+  secondary_muscles_json: string;
+  equipment_json: string;
+  movement_category: string | null;
+  rest_seconds_override: number | null;
+};
+
+export type CustomExerciseInput = {
+  name: string;
+  primaryMuscle: string;
+  equipment: string;
+  secondaryMuscles?: string[];
+  description?: string;
+  movementCategory?: string;
+  restSecondsOverride?: number | null;
+};
+
+function exerciseSlug(exercise: ExerciseInput) {
+  return exercise.isCustom ? `custom:${exercise.id}` : exercise.slug;
+}
+
+function validOptionalInteger(value: number | null | undefined, label: string) {
+  if (value == null) return null;
+  if (!Number.isInteger(value) || value < 0) throw new Error(`${label} must be a whole number of zero or more.`);
+  return value;
+}
+
+function normalizeRestOverride(seconds: number | null | undefined) {
+  if (seconds == null) return null;
+  if (!Number.isFinite(seconds)) throw new Error('Rest duration must be a number.');
+  return Math.min(900, Math.max(15, Math.round(seconds)));
+}
+
+function parseStringArray(value: string) {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizeRoutineExercise(exercise: RoutineExerciseInput) {
+  return {
+    slug: exerciseSlug(exercise),
+    name: exercise.name.trim(),
+    exerciseId: exercise.isCustom ? exercise.id ?? null : null,
+    targetSets: validOptionalInteger(exercise.targetSets, 'Target sets'),
+    targetRepsMin: validOptionalInteger(exercise.targetRepsMin, 'Minimum reps'),
+    targetRepsMax: validOptionalInteger(exercise.targetRepsMax, 'Maximum reps'),
+    restOverrideSeconds: normalizeRestOverride(exercise.restOverrideSeconds),
+    notes: exercise.notes?.trim() || null,
+  };
+}
+
+async function insertRoutineExercises(db: Awaited<ReturnType<typeof getDatabase>>, routineId: string, exercises: RoutineExerciseInput[], now: string) {
+  for (const [position, exercise] of exercises.entries()) {
+    const row = normalizeRoutineExercise(exercise);
+    await db.runAsync(
+      `INSERT INTO routine_exercises
+        (id, routine_id, exercise_id, exercise_slug, exercise_name, position, target_sets,
+         target_reps_min, target_reps_max, rest_override_seconds, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      createLocalId(), routineId, row.exerciseId, row.slug, row.name, position,
+      row.targetSets, row.targetRepsMin, row.targetRepsMax, row.restOverrideSeconds, row.notes, now, now,
+    );
+  }
+}
+
+export async function createRoutine(name: string, exercises: RoutineExerciseInput[], restOverrideSeconds?: number | null, notes?: string | null) {
   const trimmedName = name.trim();
   if (!trimmedName) throw new Error('Give your routine a name first.');
   if (!exercises.length) throw new Error('Add at least one exercise to this routine.');
 
   const db = await getDatabase();
+  const normalizedRest = normalizeRestOverride(restOverrideSeconds);
   const id = createLocalId();
   const now = new Date().toISOString();
   await db.withTransactionAsync(async () => {
     await db.runAsync(
-      'INSERT INTO routines (id, name, rest_override_seconds, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-      id,
-      trimmedName,
-      restOverrideSeconds ?? null,
-      now,
-      now,
+      'INSERT INTO routines (id, name, rest_override_seconds, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+      id, trimmedName, normalizedRest, notes?.trim() || null, now, now,
     );
-    for (const [position, exercise] of exercises.entries()) {
-      await db.runAsync(
-        'INSERT INTO routine_exercises (id, routine_id, exercise_slug, exercise_name, position) VALUES (?, ?, ?, ?, ?)',
-        createLocalId(),
-        id,
-        exercise.slug,
-        exercise.name,
-        position,
-      );
-    }
+    await insertRoutineExercises(db, id, exercises, now);
   });
   return id;
 }
 
-export async function listRoutines(): Promise<Routine[]> {
+export async function updateRoutine(routineId: string, name: string, exercises: RoutineExerciseInput[], restOverrideSeconds?: number | null, notes?: string | null) {
+  const trimmedName = name.trim();
+  if (!trimmedName) throw new Error('Give your routine a name first.');
+  if (!exercises.length) throw new Error('Add at least one exercise to this routine.');
+
   const db = await getDatabase();
-  return db.getAllAsync<Routine>(`
-    SELECT r.id, r.name, r.rest_override_seconds,
-      COUNT(re.id) AS exercise_count
-    FROM routines r LEFT JOIN routine_exercises re ON re.routine_id = r.id
-    GROUP BY r.id ORDER BY r.updated_at DESC
-  `);
+  const normalizedRest = normalizeRestOverride(restOverrideSeconds);
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    const result = await db.runAsync(
+      'UPDATE routines SET name = ?, rest_override_seconds = ?, notes = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL',
+      trimmedName, normalizedRest, notes?.trim() || null, now, routineId,
+    );
+    if (result.changes === 0) throw new Error('This routine is no longer available.');
+    await db.runAsync('DELETE FROM routine_exercises WHERE routine_id = ?', routineId);
+    await insertRoutineExercises(db, routineId, exercises, now);
+  });
 }
 
-export async function getRoutineExercises(routineId: string) {
+export async function getRoutine(routineId: string): Promise<Routine | null> {
   const db = await getDatabase();
-  return db.getAllAsync<{ exercise_slug: string; exercise_name: string; position: number }>(
-    'SELECT exercise_slug, exercise_name, position FROM routine_exercises WHERE routine_id = ? ORDER BY position',
-    routineId,
+  return db.getFirstAsync<Routine>(`
+    SELECT r.id, r.name, r.rest_override_seconds, r.archived_at, r.notes,
+      COUNT(re.id) AS exercise_count
+    FROM routines r LEFT JOIN routine_exercises re ON re.routine_id = r.id AND re.deleted_at IS NULL
+    WHERE r.id = ? AND r.deleted_at IS NULL GROUP BY r.id
+  `, routineId);
+}
+
+export async function listRoutines(includeArchived = false): Promise<Routine[]> {
+  const db = await getDatabase();
+  return db.getAllAsync<Routine>(`
+    SELECT r.id, r.name, r.rest_override_seconds, r.archived_at, r.notes,
+      COUNT(re.id) AS exercise_count
+    FROM routines r LEFT JOIN routine_exercises re ON re.routine_id = r.id AND re.deleted_at IS NULL
+    WHERE r.deleted_at IS NULL AND (? = 1 OR r.archived_at IS NULL)
+    GROUP BY r.id ORDER BY r.updated_at DESC
+  `, includeArchived ? 1 : 0);
+}
+
+export async function getRoutineExercises(routineId: string): Promise<RoutineExerciseInput[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    exercise_id: string | null;
+    exercise_slug: string;
+    exercise_name: string;
+    position: number;
+    target_sets: number | null;
+    target_reps_min: number | null;
+    target_reps_max: number | null;
+    rest_override_seconds: number | null;
+    notes: string | null;
+    primary_muscles_json: string | null;
+    secondary_muscles_json: string | null;
+    equipment_json: string | null;
+    description: string | null;
+    movement_category: string | null;
+  }>(`
+    SELECT re.exercise_id, re.exercise_slug, re.exercise_name, re.position,
+      re.target_sets, re.target_reps_min, re.target_reps_max, re.rest_override_seconds, re.notes,
+      e.primary_muscles_json, e.secondary_muscles_json, e.equipment_json, e.description, e.movement_category
+    FROM routine_exercises re LEFT JOIN exercises e ON e.id = re.exercise_id AND e.deleted_at IS NULL
+    WHERE re.routine_id = ? AND re.deleted_at IS NULL ORDER BY re.position
+  `, routineId);
+  return rows.map((row) => ({
+    id: row.exercise_id ?? undefined,
+    slug: row.exercise_slug,
+    name: row.exercise_name,
+    isCustom: !!row.exercise_id,
+    primaryMuscle: parseStringArray(row.primary_muscles_json ?? '[]')[0],
+    secondaryMuscles: parseStringArray(row.secondary_muscles_json ?? '[]'),
+    equipment: parseStringArray(row.equipment_json ?? '[]').join(', '),
+    description: row.description ?? undefined,
+    targetSets: row.target_sets,
+    targetRepsMin: row.target_reps_min,
+    targetRepsMax: row.target_reps_max,
+    restOverrideSeconds: row.rest_override_seconds,
+    notes: row.notes,
+  }));
+}
+
+export async function reorderRoutineExercises(routineId: string, orderedIds: string[]) {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ id: string }>(
+    'SELECT id FROM routine_exercises WHERE routine_id = ? AND deleted_at IS NULL ORDER BY position', routineId,
   );
+  if (rows.length !== orderedIds.length || new Set(orderedIds).size !== orderedIds.length
+    || rows.some((row) => !orderedIds.includes(row.id))) {
+    throw new Error('Routine order must include each exercise exactly once.');
+  }
+  await db.withTransactionAsync(async () => {
+    for (const [position, id] of orderedIds.entries()) {
+      await db.runAsync('UPDATE routine_exercises SET position = ?, updated_at = ? WHERE id = ?', -position - 1, new Date().toISOString(), id);
+    }
+    for (const [position, id] of orderedIds.entries()) {
+      await db.runAsync('UPDATE routine_exercises SET position = ?, updated_at = ? WHERE id = ?', position, new Date().toISOString(), id);
+    }
+    await db.runAsync('UPDATE routines SET updated_at = ? WHERE id = ?', new Date().toISOString(), routineId);
+  });
+}
+
+export async function duplicateRoutine(routineId: string) {
+  const routine = await getRoutine(routineId);
+  if (!routine || routine.archived_at) throw new Error('This routine is no longer available.');
+  const exercises = await getRoutineExercises(routineId);
+  return createRoutine(`${routine.name} copy`, exercises, routine.rest_override_seconds, routine.notes);
+}
+
+export async function archiveRoutine(routineId: string) {
+  const db = await getDatabase();
+  await db.runAsync('UPDATE routines SET archived_at = ?, updated_at = ? WHERE id = ?', new Date().toISOString(), new Date().toISOString(), routineId);
+}
+
+export async function createCustomExercise(input: CustomExerciseInput) {
+  const name = input.name.trim();
+  const primaryMuscle = input.primaryMuscle.trim();
+  const equipment = input.equipment.trim();
+  if (!name) throw new Error('Give your exercise a name.');
+  if (!primaryMuscle) throw new Error('Choose a primary muscle group.');
+  if (!equipment) throw new Error('Enter the equipment or choose bodyweight.');
+
+  const db = await getDatabase();
+  const id = createLocalId();
+  const now = new Date().toISOString();
+  const rest = input.restSecondsOverride == null ? null : Math.min(900, Math.max(15, Math.round(input.restSecondsOverride)));
+  await db.runAsync(`
+    INSERT INTO exercises (id, source_key, name, description, primary_muscles_json, secondary_muscles_json,
+      equipment_json, movement_category, rest_seconds_override, is_custom, created_at, updated_at)
+    VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+  `, id, name, input.description?.trim() || null, JSON.stringify([primaryMuscle]),
+  JSON.stringify(input.secondaryMuscles ?? []), JSON.stringify([equipment]), input.movementCategory?.trim() || null,
+  rest, now, now);
+  return id;
+}
+
+export async function updateCustomExercise(id: string, input: CustomExerciseInput) {
+  const name = input.name.trim();
+  const primaryMuscle = input.primaryMuscle.trim();
+  const equipment = input.equipment.trim();
+  if (!name || !primaryMuscle || !equipment) throw new Error('Name, primary muscle, and equipment are required.');
+  const db = await getDatabase();
+  const rest = input.restSecondsOverride == null ? null : Math.min(900, Math.max(15, Math.round(input.restSecondsOverride)));
+  const result = await db.runAsync(`
+    UPDATE exercises SET name = ?, description = ?, primary_muscles_json = ?, secondary_muscles_json = ?,
+      equipment_json = ?, movement_category = ?, rest_seconds_override = ?, updated_at = ?
+    WHERE id = ? AND is_custom = 1 AND deleted_at IS NULL
+  `, name, input.description?.trim() || null, JSON.stringify([primaryMuscle]),
+  JSON.stringify(input.secondaryMuscles ?? []), JSON.stringify([equipment]), input.movementCategory?.trim() || null,
+  rest, new Date().toISOString(), id);
+  if (!result.changes) throw new Error('Custom exercise not found.');
+}
+
+export async function listCustomExercises(query = ''): Promise<CustomExerciseRow[]> {
+  const db = await getDatabase();
+  return db.getAllAsync<CustomExerciseRow>(`
+    SELECT id, name, description, primary_muscles_json, secondary_muscles_json, equipment_json,
+      movement_category, rest_seconds_override
+    FROM exercises WHERE is_custom = 1 AND deleted_at IS NULL AND name LIKE ? COLLATE NOCASE
+    ORDER BY name COLLATE NOCASE
+  `, `%${query.trim()}%`);
+}
+
+export async function getCustomExercise(id: string): Promise<CustomExerciseRow | null> {
+  const db = await getDatabase();
+  return db.getFirstAsync<CustomExerciseRow>(`
+    SELECT id, name, description, primary_muscles_json, secondary_muscles_json, equipment_json,
+      movement_category, rest_seconds_override
+    FROM exercises WHERE id = ? AND is_custom = 1 AND deleted_at IS NULL
+  `, id);
+}
+
+export async function deleteCustomExercise(id: string) {
+  const db = await getDatabase();
+  await db.runAsync('UPDATE exercises SET deleted_at = ?, updated_at = ? WHERE id = ? AND is_custom = 1', new Date().toISOString(), new Date().toISOString(), id);
 }
 
 export async function startWorkout(routineId?: string) {
   const db = await getDatabase();
   const id = createLocalId();
   const now = new Date().toISOString();
-    const routine = routineId
-    ? await db.getFirstAsync<{ id: string; name: string; rest_override_seconds: number | null }>('SELECT id, name, rest_override_seconds FROM routines WHERE id = ?', routineId)
+  const routine = routineId
+    ? await db.getFirstAsync<{ id: string; name: string; rest_override_seconds: number | null }>(
+      'SELECT id, name, rest_override_seconds FROM routines WHERE id = ? AND archived_at IS NULL AND deleted_at IS NULL', routineId,
+    )
     : null;
+  if (routineId && !routine) throw new Error('This routine is no longer available.');
   await db.withTransactionAsync(async () => {
-    await db.runAsync(
-      'INSERT INTO workout_sessions (id, name, routine_id, status, started_at) VALUES (?, ?, ?, ?, ?)',
-      id,
-      routine ? routine.name : 'Free Workout',
-      routine?.id ?? null,
-      'active',
-      now,
-    );
-    if (routineId) {
-      const routineExercises = await db.getAllAsync<{ exercise_slug: string; exercise_name: string; position: number }>(
-        'SELECT exercise_slug, exercise_name, position FROM routine_exercises WHERE routine_id = ? ORDER BY position',
-        routineId,
-      );
+    await db.runAsync(`
+      INSERT INTO workout_sessions (id, name, routine_id, status, started_at, updated_at)
+      VALUES (?, ?, ?, 'active', ?, ?)
+    `, id, routine?.name ?? 'Free Workout', routine?.id ?? null, now, now);
+    if (routine) {
+      const routineExercises = await db.getAllAsync<{
+        id: string; exercise_id: string | null; exercise_slug: string; exercise_name: string; position: number;
+        target_sets: number | null; target_reps_min: number | null; target_reps_max: number | null; rest_override_seconds: number | null; notes: string | null;
+      }>(`SELECT re.id, re.exercise_id, re.exercise_slug, re.exercise_name, re.position,
+          re.target_sets, re.target_reps_min, re.target_reps_max,
+          COALESCE(re.rest_override_seconds, e.rest_seconds_override) AS rest_override_seconds, re.notes
+        FROM routine_exercises re LEFT JOIN exercises e ON e.id = re.exercise_id AND e.deleted_at IS NULL
+        WHERE re.routine_id = ? AND re.deleted_at IS NULL ORDER BY re.position`, routine.id);
       for (const exercise of routineExercises) {
-        await db.runAsync(
-          'INSERT INTO workout_exercises (id, session_id, exercise_slug, exercise_name_snapshot, rest_override_seconds, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          createLocalId(),
-          id,
-          exercise.exercise_slug,
-          exercise.exercise_name,
-          routine?.rest_override_seconds ?? null,
-          exercise.position,
-          now,
-        );
+        await db.runAsync(`
+          INSERT INTO workout_exercises
+            (id, session_id, exercise_id, exercise_slug, exercise_name_snapshot, rest_override_seconds,
+             routine_rest_override_seconds, position, target_sets, target_reps_min, target_reps_max, notes, created_at, started_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, createLocalId(), id, exercise.exercise_id, exercise.exercise_slug, exercise.exercise_name,
+        exercise.rest_override_seconds, routine.rest_override_seconds, exercise.position,
+        exercise.target_sets, exercise.target_reps_min, exercise.target_reps_max, exercise.notes, now, now, now);
       }
     }
   });
@@ -129,9 +379,9 @@ export async function getActiveWorkout(): Promise<WorkoutSession | null> {
       COUNT(DISTINCT e.id) AS exercise_count,
       COUNT(DISTINCT set_entry.id) AS set_count
     FROM workout_sessions s
-    LEFT JOIN workout_exercises e ON e.session_id = s.id
-    LEFT JOIN set_entries set_entry ON set_entry.workout_exercise_id = e.id
-    WHERE s.status = 'active'
+    LEFT JOIN workout_exercises e ON e.session_id = s.id AND e.deleted_at IS NULL
+    LEFT JOIN set_entries set_entry ON set_entry.workout_exercise_id = e.id AND set_entry.is_completed = 1 AND set_entry.deleted_at IS NULL
+    WHERE s.status = 'active' AND s.deleted_at IS NULL
     GROUP BY s.id ORDER BY s.started_at DESC LIMIT 1
   `);
 }
@@ -143,94 +393,128 @@ export async function getRecentWorkouts(): Promise<WorkoutSession[]> {
       COUNT(DISTINCT e.id) AS exercise_count,
       COUNT(DISTINCT set_entry.id) AS set_count
     FROM workout_sessions s
-    LEFT JOIN workout_exercises e ON e.session_id = s.id
-    LEFT JOIN set_entries set_entry ON set_entry.workout_exercise_id = e.id
-    WHERE s.status = 'completed'
+    LEFT JOIN workout_exercises e ON e.session_id = s.id AND e.deleted_at IS NULL
+    LEFT JOIN set_entries set_entry ON set_entry.workout_exercise_id = e.id AND set_entry.is_completed = 1 AND set_entry.deleted_at IS NULL
+    WHERE s.status = 'completed' AND s.deleted_at IS NULL
     GROUP BY s.id ORDER BY s.started_at DESC LIMIT 5
   `);
 }
 
-export async function addExerciseToWorkout(sessionId: string, exercise: CatalogExercise) {
+export async function addExerciseToWorkout(sessionId: string, exercise: ExerciseInput) {
   const db = await getDatabase();
+  const customRest = exercise.isCustom && exercise.id
+    ? await db.getFirstAsync<{ rest_seconds_override: number | null }>('SELECT rest_seconds_override FROM exercises WHERE id = ? AND is_custom = 1 AND deleted_at IS NULL', exercise.id)
+    : null;
   const position = await db.getFirstAsync<{ next_position: number }>(
-    'SELECT COALESCE(MAX(position), -1) + 1 AS next_position FROM workout_exercises WHERE session_id = ?',
-    sessionId,
+    'SELECT COALESCE(MAX(position), -1) + 1 AS next_position FROM workout_exercises WHERE session_id = ? AND deleted_at IS NULL', sessionId,
   );
-  await db.runAsync(
-    'INSERT INTO workout_exercises (id, session_id, exercise_slug, exercise_name_snapshot, position, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    createLocalId(),
-    sessionId,
-    exercise.slug,
-    exercise.name,
-    position?.next_position ?? 0,
-    new Date().toISOString(),
-  );
+  const now = new Date().toISOString();
+  await db.runAsync(`
+    INSERT INTO workout_exercises (id, session_id, exercise_id, exercise_slug, exercise_name_snapshot, rest_override_seconds, position, notes, created_at, started_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `, createLocalId(), sessionId, exercise.isCustom ? exercise.id ?? null : null, exerciseSlug(exercise), exercise.name,
+  customRest?.rest_seconds_override ?? null, position?.next_position ?? 0, null, now, now, now);
+}
+
+export async function removeExerciseFromWorkout(workoutExerciseId: string) {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ session_status: string }>(`
+    SELECT s.status AS session_status
+    FROM workout_exercises we JOIN workout_sessions s ON s.id = we.session_id
+    WHERE we.id = ? AND we.deleted_at IS NULL
+  `, workoutExerciseId);
+  if (!row || row.session_status !== 'active') throw new Error('Only exercises in an active workout can be removed.');
+  await db.runAsync('DELETE FROM workout_exercises WHERE id = ?', workoutExerciseId);
+}
+
+export async function getLatestSetForExercise(exerciseSlugValue: string, exerciseId?: string | null) {
+  const db = await getDatabase();
+  return db.getFirstAsync<Pick<SetEntry, 'reps' | 'load_kg' | 'rpe' | 'set_type' | 'notes'>>(`
+    SELECT se.reps, se.load_kg, se.rpe, se.set_type, se.notes
+    FROM set_entries se
+    JOIN workout_exercises we ON we.id = se.workout_exercise_id
+    JOIN workout_sessions s ON s.id = we.session_id
+    WHERE se.is_completed = 1 AND se.deleted_at IS NULL AND we.deleted_at IS NULL
+      AND s.status IN ('active', 'completed')
+      AND ((? IS NOT NULL AND we.exercise_id = ?) OR (? IS NULL AND we.exercise_slug = ?))
+    ORDER BY se.completed_at DESC LIMIT 1
+  `, exerciseId ?? null, exerciseId ?? null, exerciseId ?? null, exerciseSlugValue);
 }
 
 export async function getWorkoutExercises(sessionId: string): Promise<WorkoutExercise[]> {
   const db = await getDatabase();
-  const exercises = await db.getAllAsync<Omit<WorkoutExercise, 'sets'>>(
-    'SELECT id, session_id, exercise_slug, exercise_name_snapshot, rest_override_seconds, position FROM workout_exercises WHERE session_id = ? ORDER BY position',
-    sessionId,
-  );
+  const exercises = await db.getAllAsync<Omit<WorkoutExercise, 'sets' | 'last_set'>>(`
+    SELECT we.id, we.session_id, we.exercise_id, we.exercise_slug, we.exercise_name_snapshot,
+      we.rest_override_seconds, we.routine_rest_override_seconds, we.position, we.target_sets,
+      we.target_reps_min, we.target_reps_max, we.notes,
+      (SELECT json_extract(e.primary_muscles_json, '$[0]') FROM exercises e WHERE e.id = we.exercise_id) AS primary_muscle
+    FROM workout_exercises we WHERE we.session_id = ? AND we.deleted_at IS NULL ORDER BY we.position
+  `, sessionId);
   const results: WorkoutExercise[] = [];
   for (const exercise of exercises) {
-    const sets = await db.getAllAsync<WorkoutExercise['sets'][number]>(
-      'SELECT id, set_index, reps, load_kg, rpe, completed_at FROM set_entries WHERE workout_exercise_id = ? ORDER BY set_index',
-      exercise.id,
-    );
-    results.push({ ...exercise, sets });
+    const [sets, lastSet] = await Promise.all([
+      db.getAllAsync<SetEntry>(`
+        SELECT id, set_index, set_type, reps, load_kg, rpe, notes, is_completed, completed_at
+        FROM set_entries WHERE workout_exercise_id = ? AND deleted_at IS NULL ORDER BY set_index
+      `, exercise.id),
+      getLatestSetForExercise(exercise.exercise_slug, exercise.exercise_id),
+    ]);
+    results.push({ ...exercise, sets, last_set: lastSet });
   }
   return results;
 }
 
 export async function completeSet(input: {
   workoutExerciseId: string;
-  reps: number;
-  loadKg: number;
-  rpe?: number;
+  reps: string;
+  loadKg: string;
+  rpe?: string;
+  setType: SetType;
+  notes?: string;
 }) {
+  const values = prepareSetEntry(input);
   const db = await getDatabase();
+  const exercise = await db.getFirstAsync<{ status: string }>(`
+    SELECT s.status FROM workout_exercises we
+    JOIN workout_sessions s ON s.id = we.session_id
+    WHERE we.id = ? AND we.deleted_at IS NULL
+  `, input.workoutExerciseId);
+  if (!exercise || exercise.status !== 'active') throw new Error('Sets can only be logged in an active workout.');
   const lastSet = await db.getFirstAsync<{ next_index: number }>(
-    'SELECT COALESCE(MAX(set_index), 0) + 1 AS next_index FROM set_entries WHERE workout_exercise_id = ?',
-    input.workoutExerciseId,
+    'SELECT COALESCE(MAX(set_index), 0) + 1 AS next_index FROM set_entries WHERE workout_exercise_id = ? AND deleted_at IS NULL', input.workoutExerciseId,
   );
-  await db.runAsync(
-    'INSERT INTO set_entries (id, workout_exercise_id, set_index, reps, load_kg, rpe, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    createLocalId(),
-    input.workoutExerciseId,
-    lastSet?.next_index ?? 1,
-    Math.max(0, Math.round(input.reps)),
-    Math.max(0, input.loadKg),
-    input.rpe ?? null,
-    new Date().toISOString(),
-  );
+  const now = new Date().toISOString();
+  await db.runAsync(`
+    INSERT INTO set_entries (id, workout_exercise_id, set_index, set_type, reps, load_kg, rpe, is_completed, completed_at, notes, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+  `, createLocalId(), input.workoutExerciseId, lastSet?.next_index ?? 1, values.setType,
+  values.reps, values.loadKg, values.rpe, now, values.notes, now, now);
 }
 
 export async function setWorkoutExerciseRestOverride(workoutExerciseId: string, seconds: number | null) {
   const db = await getDatabase();
   const duration = seconds === null ? null : Math.min(900, Math.max(15, Math.round(seconds)));
-  await db.runAsync('UPDATE workout_exercises SET rest_override_seconds = ? WHERE id = ?', duration, workoutExerciseId);
+  await db.runAsync('UPDATE workout_exercises SET rest_override_seconds = ?, updated_at = ? WHERE id = ?', duration, new Date().toISOString(), workoutExerciseId);
 }
 
 export async function finishWorkout(sessionId: string) {
   const db = await getDatabase();
-  await db.runAsync(
-    "UPDATE workout_sessions SET status = 'completed', ended_at = ? WHERE id = ? AND status = 'active'",
-    new Date().toISOString(),
-    sessionId,
-  );
+  const now = new Date().toISOString();
+  await db.runAsync("UPDATE workout_sessions SET status = 'completed', ended_at = ?, updated_at = ? WHERE id = ? AND status = 'active'", now, now, sessionId);
 }
 
 export async function getWorkoutSummary(sessionId: string) {
   const db = await getDatabase();
-  return db.getFirstAsync<{ name: string; started_at: string; ended_at: string | null; exercise_count: number; set_count: number }>(`
+  return db.getFirstAsync<{
+    name: string; started_at: string; ended_at: string | null; exercise_count: number; set_count: number; volume_kg: number;
+  }>(`
     SELECT s.name, s.started_at, s.ended_at,
       COUNT(DISTINCT e.id) AS exercise_count,
-      COUNT(DISTINCT set_entry.id) AS set_count
+      COUNT(DISTINCT set_entry.id) AS set_count,
+      COALESCE(SUM(CASE WHEN set_entry.reps IS NOT NULL AND set_entry.load_kg IS NOT NULL THEN set_entry.reps * set_entry.load_kg ELSE 0 END), 0) AS volume_kg
     FROM workout_sessions s
-    LEFT JOIN workout_exercises e ON e.session_id = s.id
-    LEFT JOIN set_entries set_entry ON set_entry.workout_exercise_id = e.id
+    LEFT JOIN workout_exercises e ON e.session_id = s.id AND e.deleted_at IS NULL
+    LEFT JOIN set_entries set_entry ON set_entry.workout_exercise_id = e.id AND set_entry.is_completed = 1 AND set_entry.deleted_at IS NULL
     WHERE s.id = ? GROUP BY s.id
   `, sessionId);
 }

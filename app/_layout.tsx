@@ -60,6 +60,7 @@ function RootLayoutNav() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="workout/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="exercise/[slug]" options={{ title: 'Exercise guide', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
+        <Stack.Screen name="exercise/custom" options={{ title: 'Custom exercise', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
         <Stack.Screen name="exercise/select" options={{ title: 'Add exercise', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
         <Stack.Screen name="routine/new" options={{ title: 'New routine', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
         <Stack.Screen name="workout/summary" options={{ title: 'Workout complete', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />

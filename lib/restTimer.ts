@@ -31,7 +31,9 @@ async function scheduleEndNotification(endAtMs: number) {
   const permission = existing.granted ? existing : await Notifications.requestPermissionsAsync();
   if (!permission.granted) return null;
 
-  const seconds = Math.max(1, Math.ceil((endAtMs - Date.now()) / 1000));
+  const exactAlarm = Platform.OS === 'android'
+    ? (await Notifications.getExactAlarmPermissionsAsync()).granted
+    : false;
   return Notifications.scheduleNotificationAsync({
     content: {
       title: 'Rest is over',
@@ -41,11 +43,33 @@ async function scheduleEndNotification(endAtMs: number) {
       vibrate: [0, 250, 150, 250],
     },
     trigger: {
-      type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-      seconds,
+      type: Notifications.SchedulableTriggerInputTypes.DATE,
+      date: new Date(endAtMs),
       channelId: REST_CHANNEL_ID,
+      ...(Platform.OS === 'android' ? { delivery: exactAlarm ? 'alarmClock' as const : 'bestEffort' as const } : {}),
     },
   });
+}
+
+export async function getExactAlarmAccess() {
+  if (Platform.OS !== 'android') return true;
+  try { return (await Notifications.getExactAlarmPermissionsAsync()).granted; }
+  catch { return false; }
+}
+
+export async function requestExactAlarmAccessForTimer() {
+  if (Platform.OS !== 'android') return true;
+  try {
+    const permission = await Notifications.requestExactAlarmPermissionsAsync();
+    if (!permission.granted) return false;
+    const timer = await getActiveRestTimer();
+    if (!timer) return true;
+    if (timer.notification_id) await Notifications.cancelScheduledNotificationAsync(timer.notification_id).catch(() => undefined);
+    const notificationId = await scheduleEndNotification(timer.end_at_ms);
+    const db = await getDatabase();
+    await db.runAsync('UPDATE active_rest_timer SET notification_id = ?, updated_at = ? WHERE id = 1', notificationId, new Date().toISOString());
+    return true;
+  } catch { return false; }
 }
 
 export async function getActiveRestTimer(): Promise<RestTimer | null> {

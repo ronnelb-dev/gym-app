@@ -2,6 +2,7 @@
 
 - **Active workout**: A workout session currently being performed and logged.
 - **Activity factor**: The multiplier applied to estimated basal metabolic rate to estimate total daily energy expenditure.
+- **Custom exercise**: A user-created exercise stored in the local exercise library, with its own name, movement details, and optional rest default.
 - **BMR**: Basal metabolic rate, the estimated energy used at rest.
 - **Food log**: A dated record of a food and the consumed amount, including a nutrient snapshot for historical accuracy.
 - **Local-first**: The device database is usable without network access and remains the primary source for day-to-day app behavior.

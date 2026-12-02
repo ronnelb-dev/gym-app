@@ -1,8 +1,9 @@
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
 
 import { theme } from '@/constants/theme';
 import { useRestTimer } from '@/hooks/useRestTimer';
-import { skipRestTimer } from '@/lib/restTimer';
+import { getExactAlarmAccess, requestExactAlarmAccessForTimer, skipRestTimer } from '@/lib/restTimer';
 
 function formatTime(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -10,6 +11,14 @@ function formatTime(seconds: number) {
 
 export function RestTimerPanel({ sessionId, compact = false }: { sessionId?: string; compact?: boolean }) {
   const { timer, remainingSeconds, adjust, refresh } = useRestTimer();
+  const [exactAlarmAccess, setExactAlarmAccess] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!timer || Platform.OS !== 'android') return;
+    let active = true;
+    void getExactAlarmAccess().then((allowed) => { if (active) setExactAlarmAccess(allowed); });
+    return () => { active = false; };
+  }, [timer]);
+
   if (!timer || (sessionId && timer.session_id !== sessionId)) return null;
 
   async function skip() {
@@ -33,6 +42,11 @@ export function RestTimerPanel({ sessionId, compact = false }: { sessionId?: str
           <Text style={styles.noticeText}>Timer alerts are off. Enable notifications in Settings.</Text>
         </Pressable>
       )}
+      {Platform.OS === 'android' && timer.notification_id && exactAlarmAccess === false ? (
+        <Pressable onPress={async () => { const allowed = await requestExactAlarmAccessForTimer(); setExactAlarmAccess(allowed); await refresh(); }} style={styles.notice}>
+          <Text style={styles.noticeText}>Allow exact alarm access for a more on-time alert.</Text>
+        </Pressable>
+      ) : null}
       <View style={styles.actions}>
         <Pressable style={styles.adjustButton} onPress={() => void adjust(-15)} accessibilityLabel="Subtract 15 seconds">
           <Text style={styles.adjustText}>−15 sec</Text>
