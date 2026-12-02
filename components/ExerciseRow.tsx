@@ -2,10 +2,10 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ExercisePreview } from '@/components/ExercisePreview';
 import { theme } from '@/constants/theme';
-import type { CatalogExercise } from '@/lib/exercises';
+import type { ExerciseChoice } from '@/lib/exerciseChoices';
 
 export function ExerciseRow({ exercise, onPress, selected = false }: {
-  exercise: CatalogExercise;
+  exercise: ExerciseChoice;
   onPress: () => void;
   selected?: boolean;
 }) {
@@ -14,7 +14,7 @@ export function ExerciseRow({ exercise, onPress, selected = false }: {
       <ExercisePreview exercise={exercise} size={42} />
       <View style={styles.copy}>
         <Text style={styles.name} numberOfLines={1}>{exercise.name}</Text>
-        <Text style={styles.meta} numberOfLines={1}>{exercise.primaryMuscle} · {exercise.equipment}</Text>
+        <Text style={styles.meta} numberOfLines={1}>{exercise.primaryMuscle} · {exercise.equipment}{exercise.isCustom ? ' · Custom' : ''}</Text>
       </View>
       <Text style={styles.action}>{selected ? '✓' : '+'}</Text>
     </Pressable>
