@@ -15,6 +15,16 @@ NUTRIENTS = {
     "291": ("fiber_g", "g"),
     "269": ("sugar_g", "g"),
     "307": ("sodium_mg", "mg"),
+    "606": ("saturated_fat_g", "g"),
+    "601": ("cholesterol_mg", "mg"),
+    "301": ("calcium_mg", "mg"),
+    "303": ("iron_mg", "mg"),
+    "304": ("magnesium_mg", "mg"),
+    "305": ("phosphorus_mg", "mg"),
+    "306": ("potassium_mg", "mg"),
+    "309": ("zinc_mg", "mg"),
+    "401": ("vitamin_c_mg", "mg"),
+    "262": ("caffeine_mg", "mg"),
 }
 
 

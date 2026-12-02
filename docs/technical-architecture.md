@@ -42,9 +42,9 @@
 
 - Seed a compact versioned USDA FoodData Central subset and search it locally. Store original source ID and source date/version.
 - Nutrients are values per 100 g. For a log amount `g`, compute `logged nutrient = per-100g nutrient * g / 100` using decimal-safe arithmetic and a consistent display-rounding policy.
-- Snapshot computed values into `food_log_nutrients`; a catalog refresh does not silently change historical diaries.
+- Snapshot computed values into fixed-point `food_log_nutrients`; a catalog refresh or custom-food edit does not silently change historical diaries.
 - Custom food editor writes equivalent per-100-g values. Keep units explicit per nutrient.
-- Display kcal and mg as whole numbers and gram values to one decimal place; retain unrounded numeric snapshots in SQLite.
+- Display kcal and mg as whole numbers and gram values to one decimal place; retain 1,000,000-scale fixed-point nutrient snapshots in SQLite.
 - Food diary reports progress against the selected intake target separately from estimated intake difference against maintenance TDEE.
 
 ## TDEE calculation boundary

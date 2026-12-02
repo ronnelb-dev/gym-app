@@ -1,3 +1,6 @@
 export function createLocalId() {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (token) => {
+    const random = Math.floor(Math.random() * 16);
+    return (token === 'x' ? random : (random & 0x3) | 0x8).toString(16);
+  });
 }

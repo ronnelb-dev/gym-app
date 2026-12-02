@@ -15,6 +15,16 @@ const nutrientFields = [
   { key: 'fiber_g', label: 'Fiber (g)' },
   { key: 'sugar_g', label: 'Sugar (g)' },
   { key: 'sodium_mg', label: 'Sodium (mg)' },
+  { key: 'saturated_fat_g', label: 'Saturated fat (g)' },
+  { key: 'cholesterol_mg', label: 'Cholesterol (mg)' },
+  { key: 'calcium_mg', label: 'Calcium (mg)' },
+  { key: 'iron_mg', label: 'Iron (mg)' },
+  { key: 'magnesium_mg', label: 'Magnesium (mg)' },
+  { key: 'phosphorus_mg', label: 'Phosphorus (mg)' },
+  { key: 'potassium_mg', label: 'Potassium (mg)' },
+  { key: 'zinc_mg', label: 'Zinc (mg)' },
+  { key: 'vitamin_c_mg', label: 'Vitamin C (mg)' },
+  { key: 'caffeine_mg', label: 'Caffeine (mg)' },
 ] as const;
 
 export default function CustomFoodScreen() {

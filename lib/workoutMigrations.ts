@@ -236,7 +236,7 @@ async function migrateFromV2(db: MigrationDatabase) {
       deleted_at TEXT,
       CHECK (
         (macro_mode = 'percentage_split' AND protein_percent IS NOT NULL AND carbohydrate_percent IS NOT NULL AND fat_percent IS NOT NULL
-          AND protein_percent + carbohydrate_percent + fat_percent = 100)
+          AND ABS(protein_percent + carbohydrate_percent + fat_percent - 100) < 0.000001)
         OR macro_mode = 'manual_grams'
       )
     );
@@ -251,7 +251,7 @@ async function migrateFromV2(db: MigrationDatabase) {
 export async function migrateWorkoutDatabase(db: MigrationDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   let version = row?.user_version ?? 0;
-  if (version > 3) throw new Error(`Workout database version ${version} is newer than this app supports.`);
+  if (version > 4) throw new Error(`Workout database version ${version} is newer than this app supports.`);
 
   if (version === 0) {
     await db.withTransactionAsync(async () => {
@@ -273,6 +273,72 @@ export async function migrateWorkoutDatabase(db: MigrationDatabase): Promise<voi
     await db.withTransactionAsync(async () => {
       await migrateFromV2(db);
       await db.execAsync('PRAGMA user_version = 3');
+    });
+    version = 3;
+  }
+
+  if (version === 3) {
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(`
+        CREATE TABLE food_nutrients_v4 (
+          food_id TEXT NOT NULL REFERENCES foods(id) ON DELETE CASCADE,
+          nutrient_key TEXT NOT NULL,
+          amount_per_100g_scaled INTEGER NOT NULL CHECK (amount_per_100g_scaled >= 0),
+          unit TEXT NOT NULL CHECK (unit IN ('kcal', 'g', 'mg')),
+          source_label TEXT,
+          PRIMARY KEY (food_id, nutrient_key)
+        );
+        INSERT INTO food_nutrients_v4 (food_id, nutrient_key, amount_per_100g_scaled, unit, source_label)
+          SELECT food_id, nutrient_key, CAST(ROUND(amount_per_100g * 1000000) AS INTEGER), unit, source_label FROM food_nutrients;
+        DROP TABLE food_nutrients;
+        ALTER TABLE food_nutrients_v4 RENAME TO food_nutrients;
+
+        CREATE TABLE food_log_nutrients_v4 (
+          food_log_id TEXT NOT NULL REFERENCES food_logs(id) ON DELETE CASCADE,
+          nutrient_key TEXT NOT NULL,
+          amount_scaled INTEGER NOT NULL CHECK (amount_scaled >= 0),
+          unit TEXT NOT NULL CHECK (unit IN ('kcal', 'g', 'mg')),
+          PRIMARY KEY (food_log_id, nutrient_key)
+        );
+        INSERT INTO food_log_nutrients_v4 (food_log_id, nutrient_key, amount_scaled, unit)
+          SELECT food_log_id, nutrient_key, CAST(ROUND(amount * 1000000) AS INTEGER), unit FROM food_log_nutrients;
+        DROP TABLE food_log_nutrients;
+        ALTER TABLE food_log_nutrients_v4 RENAME TO food_log_nutrients;
+
+        CREATE TABLE nutrition_goals_v4 (
+          id TEXT PRIMARY KEY NOT NULL,
+          owner_id TEXT,
+          goal_type TEXT NOT NULL CHECK (goal_type IN ('maintenance', 'deficit', 'surplus', 'custom')),
+          daily_energy_target_kcal REAL NOT NULL CHECK (daily_energy_target_kcal > 0),
+          macro_mode TEXT NOT NULL CHECK (macro_mode IN ('percentage_split', 'manual_grams')),
+          protein_target_g REAL NOT NULL CHECK (protein_target_g >= 0),
+          carbohydrate_target_g REAL NOT NULL CHECK (carbohydrate_target_g >= 0),
+          fat_target_g REAL NOT NULL CHECK (fat_target_g >= 0),
+          protein_percent REAL,
+          carbohydrate_percent REAL,
+          fat_percent REAL,
+          starts_on TEXT NOT NULL,
+          ends_on TEXT,
+          source TEXT NOT NULL CHECK (source IN ('tdee_estimate', 'manual')),
+          calculation_inputs_json TEXT,
+          formula_version TEXT,
+          activity_factor_version TEXT,
+          estimated_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT,
+          CHECK (
+            (macro_mode = 'percentage_split' AND protein_percent IS NOT NULL AND carbohydrate_percent IS NOT NULL AND fat_percent IS NOT NULL
+              AND ABS(protein_percent + carbohydrate_percent + fat_percent - 100) < 0.000001)
+            OR macro_mode = 'manual_grams'
+          )
+        );
+        INSERT INTO nutrition_goals_v4 SELECT * FROM nutrition_goals;
+        DROP TABLE nutrition_goals;
+        ALTER TABLE nutrition_goals_v4 RENAME TO nutrition_goals;
+        CREATE INDEX nutrition_goals_period_idx ON nutrition_goals(starts_on, ends_on) WHERE deleted_at IS NULL;
+      `);
+      await db.execAsync('PRAGMA user_version = 4');
     });
   }
 }

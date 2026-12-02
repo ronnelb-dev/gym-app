@@ -9,6 +9,8 @@ import {
   macroTargetsFromSplit,
   manualMacroTargets,
   scaleNutrients,
+  rescaleNutrientSnapshot,
+  scaleNutrientsToFixed,
   shiftDateKey,
   suggestedEnergyTarget,
 } from '../lib/nutritionRules.ts';
@@ -51,7 +53,8 @@ test('macro targets derive grams from an editable percentage split', () => {
     mode: 'percentage_split',
   });
   assert.throws(() => macroTargetsFromSplit(2000, { protein: 30, carbohydrate: 40, fat: 20 }), /total 100%/);
-  assert.throws(() => macroTargetsFromSplit(2000, { protein: 30.5, carbohydrate: 44.5, fat: 25 }), /whole numbers/);
+  assert.equal(macroTargetsFromSplit(2000, { protein: 30.5, carbohydrate: 44.5, fat: 25 }).proteinPercent, 30.5);
+  assert.throws(() => macroTargetsFromSplit(2000, { protein: 30.5, carbohydrate: 44.5, fat: 24 }), /total 100%/);
 });
 
 test('manual macro targets preserve gram values and do not retain a percentage split', () => {
@@ -74,6 +77,16 @@ test('food nutrients scale from 100 g and round only for display', () => {
   ], 150);
   assert.deepEqual(scaled.map((item) => item.amount), [195, 4.05, 330]);
   assert.deepEqual(scaled.map(displayNutrientAmount), [195, 4.1, 330]);
+});
+
+test('nutrient snapshots use fixed-point values and retain their basis when same-food grams change', () => {
+  const original = scaleNutrientsToFixed([
+    { key: 'energy_kcal', amount: 388.9, unit: 'kcal' },
+    { key: 'protein_g', amount: 16.9, unit: 'g' },
+  ], 50);
+  assert.deepEqual(original.map(({ amountScaled }) => amountScaled), [194450000, 8450000]);
+  assert.deepEqual(rescaleNutrientSnapshot(original, 50, 50), original);
+  assert.deepEqual(rescaleNutrientSnapshot(original, 50, 100).map(({ amountScaled }) => amountScaled), [388900000, 16900000]);
 });
 
 test('diary date helpers use local calendar dates and handle month boundaries', () => {

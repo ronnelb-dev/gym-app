@@ -6,7 +6,7 @@
 - Store timestamps as UTC ISO-8601 / epoch milliseconds and retain a local date key for daily food summaries.
 - Keep canonical catalog data separate from user-owned data.
 - Store loads in kilograms internally and heights in centimeters; convert at the presentation boundary.
-- Keep nutrient quantities normalized to grams or milligrams per 100 g. Snapshot nutrient totals onto each food log.
+- Store nutrients as fixed-point integers at 1,000,000 units per kcal, gram, or milligram. Snapshot nutrient totals onto each food log and convert at the repository boundary.
 - Use `created_at`, `updated_at`, and `deleted_at` on syncable user data. A non-null `deleted_at` is a tombstone until every device has acknowledged it.
 - SQLite is the local runtime schema. Supabase Postgres mirrors syncable user-owned entities with `owner_id` and row-level security.
 
@@ -89,7 +89,7 @@ Device-local singleton: `id`, `session_id`, `set_entry_id`, `status` (`running`,
 
 #### `food_nutrients`
 
-`food_id` FK, `nutrient_key`, `amount_per_100g`, `unit`, `source_label` nullable. Composite PK: (`food_id`, `nutrient_key`). Seed at least energy_kcal, protein_g, carbohydrate_g, fat_g, fiber_g, sugar_g, sodium_mg; permit additional source nutrients.
+`food_id` FK, `nutrient_key`, `amount_per_100g_scaled` INTEGER, `unit`, `source_label` nullable. Composite PK: (`food_id`, `nutrient_key`). Divide scaled amounts by 1,000,000 at the repository boundary. Seed energy_kcal, protein_g, carbohydrate_g, fat_g, fiber_g, sugar_g, sodium_mg, saturated_fat_g, cholesterol_mg, calcium_mg, iron_mg, magnesium_mg, phosphorus_mg, potassium_mg, zinc_mg, vitamin_c_mg, and caffeine_mg when available.
 
 #### `food_logs`
 
@@ -97,7 +97,7 @@ Device-local singleton: `id`, `session_id`, `set_entry_id`, `status` (`running`,
 
 #### `food_log_nutrients`
 
-`food_log_id` FK, `nutrient_key`, `amount`, `unit`; composite PK (`food_log_id`, `nutrient_key`). Snapshot totals for the logged grams.
+`food_log_id` FK, `nutrient_key`, `amount_scaled` INTEGER, `unit`; composite PK (`food_log_id`, `nutrient_key`). Snapshot totals for the logged grams. Same-food edits rescale the existing snapshot so catalog edits do not rewrite history.
 
 #### `weight_entries`
 

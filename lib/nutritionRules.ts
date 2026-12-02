@@ -19,6 +19,7 @@ export type TdeeEstimate = {
 };
 
 export type NutrientValue = { key: string; amount: number; unit: 'kcal' | 'g' | 'mg' };
+export type FixedNutrientValue = { key: string; amountScaled: number; unit: 'kcal' | 'g' | 'mg' };
 export type MacroTargets = {
   proteinGrams: number;
   carbohydrateGrams: number;
@@ -40,6 +41,26 @@ export const ACTIVITY_MULTIPLIERS: Record<ActivityLevel, number> = {
 export const DEFAULT_MACRO_SPLIT = { protein: 30, carbohydrate: 45, fat: 25 } as const;
 export const FORMULA_VERSION = 'mifflin-st-jeor-1990-v1';
 export const ACTIVITY_FACTOR_VERSION = 'tdee-five-level-v1';
+export const NUTRIENT_SCALE = 1_000_000;
+
+function toScaledAmount(value: number): bigint {
+  if (!Number.isFinite(value) || value < 0) throw new Error('Nutrient amounts must be zero or greater.');
+  const scaled = Math.round(value * NUTRIENT_SCALE);
+  if (!Number.isSafeInteger(scaled)) throw new Error('Nutrient amount is too large.');
+  return BigInt(scaled);
+}
+
+function roundedDivide(numerator: bigint, denominator: bigint): bigint {
+  return (numerator + denominator / 2n) / denominator;
+}
+
+export function toFixedNutrientAmount(value: number): number {
+  return Number(toScaledAmount(value));
+}
+
+export function fromFixedNutrientAmount(value: number): number {
+  return value / NUTRIENT_SCALE;
+}
 
 function finitePositive(value: number, label: string) {
   if (!Number.isFinite(value) || value <= 0) throw new Error(`${label} must be greater than zero.`);
@@ -74,8 +95,9 @@ export function suggestedEnergyTarget(maintenanceKcal: number, goalType: Nutriti
 export function macroTargetsFromSplit(energyKcal: number, split: { protein: number; carbohydrate: number; fat: number } = DEFAULT_MACRO_SPLIT): MacroTargets {
   finitePositive(energyKcal, 'Daily calorie target');
   const percentages = [split.protein, split.carbohydrate, split.fat];
-  if (percentages.some((value) => !Number.isInteger(value) || value < 0 || value > 100) || percentages.reduce((sum, value) => sum + value, 0) !== 100) {
-    throw new Error('Protein, carbohydrate, and fat percentages must be whole numbers that total 100%.');
+  const total = percentages.reduce((sum, value) => sum + value, 0);
+  if (percentages.some((value) => !Number.isFinite(value) || value < 0 || value > 100) || Math.abs(total - 100) > 0.000001) {
+    throw new Error('Protein, carbohydrate, and fat percentages must total 100%.');
   }
   return {
     proteinGrams: Math.round((energyKcal * split.protein / 100 / 4) * 10) / 10,
@@ -103,8 +125,34 @@ export function manualMacroTargets(proteinGrams: number, carbohydrateGrams: numb
 }
 
 export function scaleNutrients(nutrients: NutrientValue[], grams: number): NutrientValue[] {
+  return scaleNutrientsToFixed(nutrients, grams).map((nutrient) => ({ key: nutrient.key, amount: fromFixedNutrientAmount(nutrient.amountScaled), unit: nutrient.unit }));
+}
+
+export function scaleNutrientsToFixed(nutrients: NutrientValue[], grams: number): FixedNutrientValue[] {
   finitePositive(grams, 'Food amount');
-  return nutrients.map((nutrient) => ({ ...nutrient, amount: nutrient.amount * grams / 100 }));
+  const gramsScaled = toScaledAmount(grams);
+  return nutrients.map((nutrient) => ({
+    key: nutrient.key,
+    amountScaled: Number(roundedDivide(toScaledAmount(nutrient.amount) * gramsScaled, 100n * BigInt(NUTRIENT_SCALE))),
+    unit: nutrient.unit,
+  }));
+}
+
+export function rescaleNutrientSnapshot(
+  nutrients: FixedNutrientValue[],
+  previousGrams: number,
+  nextGrams: number,
+): FixedNutrientValue[] {
+  finitePositive(previousGrams, 'Previous food amount');
+  finitePositive(nextGrams, 'Food amount');
+  const previousScaled = toScaledAmount(previousGrams);
+  const nextScaled = toScaledAmount(nextGrams);
+  if (previousScaled === nextScaled) return nutrients.map((nutrient) => ({ ...nutrient }));
+  return nutrients.map((nutrient) => ({
+    key: nutrient.key,
+    amountScaled: Number(roundedDivide(BigInt(nutrient.amountScaled) * nextScaled, previousScaled)),
+    unit: nutrient.unit,
+  }));
 }
 
 export function displayNutrientAmount(nutrient: NutrientValue): number {

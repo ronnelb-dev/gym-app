@@ -35,7 +35,7 @@ These scenarios define what implementation and QA must verify. They are not a cl
 - TDEE calculation uses stored profile inputs and versioned activity factor; skipped formula factor permits manual goal entry.
 - Mifflin–St Jeor uses the original published coefficients; age below 18, missing, non-finite, and non-positive inputs cannot produce an estimate.
 - Result is labeled estimate. Maintenance uses estimated TDEE, deficit suggests 90%, surplus suggests 105%, and targets remain editable.
-- Default macro split is 30/45/25; percentages must total 100 and derive protein/carbohydrate grams at 4 kcal/g and fat at 9 kcal/g. Manual mode stores all three gram targets and changing calories does not change them.
+- Default macro split is 30/45/25; decimal percentages may be used if they total 100 and derive protein/carbohydrate grams at 4 kcal/g and fat at 9 kcal/g. Manual mode stores all three gram targets and changing calories does not change them.
 - Changing profile inputs does not silently change the active goal; saving a reviewed goal versions it by effective date and retains its calculation inputs.
 - Food diary shows remaining calories against the selected target and labels the intake difference from maintenance TDEE as an estimate.
 - Food diary totals are correct across meal categories, dates, timezone boundaries, and deleted entries.

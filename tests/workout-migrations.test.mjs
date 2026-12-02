@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 
 import { migrateWorkoutDatabase } from '../lib/workoutMigrations.ts';
+import { createLocalId } from '../lib/ids.ts';
+
+test('offline record IDs are valid UUID v4 values', () => {
+  assert.match(createLocalId(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});
 
 function legacyDatabase() {
   const native = new DatabaseSync(':memory:');
@@ -50,7 +55,7 @@ test('migration preserves workout history and adds nutrition storage', async () 
       WHERE se.id = 'set-1'
     `).get();
 
-    assert.equal(db.native.prepare('PRAGMA user_version').get().user_version, 3);
+    assert.equal(db.native.prepare('PRAGMA user_version').get().user_version, 4);
     assert.deepEqual({ ...row }, {
       routine_name: 'Push day', target_sets: null, session_name: 'Push day',
       exercise_name_snapshot: 'Bench press', reps: 8, load_kg: 40, rpe: 8,
@@ -62,14 +67,14 @@ test('migration preserves workout history and adds nutrition storage', async () 
     }
     db.native.prepare(`INSERT INTO foods (id, source, name, is_custom, created_at, updated_at)
       VALUES ('custom-food-1', 'custom', 'Test oats', 1, '2026-01-01', '2026-01-01')`).run();
-    db.native.prepare(`INSERT INTO food_nutrients (food_id, nutrient_key, amount_per_100g, unit)
-      VALUES ('custom-food-1', 'energy_kcal', 389, 'kcal')`).run();
+    db.native.prepare(`INSERT INTO food_nutrients (food_id, nutrient_key, amount_per_100g_scaled, unit)
+      VALUES ('custom-food-1', 'energy_kcal', 389000000, 'kcal')`).run();
     db.native.prepare(`INSERT INTO food_logs (id, food_id, food_name_snapshot, consumed_grams, meal_type, consumed_at, local_date, source_kind, created_at, updated_at)
       VALUES ('food-log-1', 'custom-food-1', 'Test oats', 50, 'breakfast', '2026-01-02T07:00:00Z', '2026-01-02', 'manual', '2026-01-02', '2026-01-02')`).run();
-    db.native.prepare(`INSERT INTO food_log_nutrients (food_log_id, nutrient_key, amount, unit)
-      VALUES ('food-log-1', 'energy_kcal', 194.5, 'kcal')`).run();
-    db.native.prepare(`UPDATE food_nutrients SET amount_per_100g = 400 WHERE food_id = 'custom-food-1'`).run();
-    assert.equal(db.native.prepare('SELECT amount FROM food_log_nutrients WHERE food_log_id = ?').get('food-log-1').amount, 194.5);
+    db.native.prepare(`INSERT INTO food_log_nutrients (food_log_id, nutrient_key, amount_scaled, unit)
+      VALUES ('food-log-1', 'energy_kcal', 194500000, 'kcal')`).run();
+    db.native.prepare(`UPDATE food_nutrients SET amount_per_100g_scaled = 400000000 WHERE food_id = 'custom-food-1'`).run();
+    assert.equal(db.native.prepare('SELECT amount_scaled FROM food_log_nutrients WHERE food_log_id = ?').get('food-log-1').amount_scaled, 194500000);
     db.native.prepare(`INSERT INTO set_entries (id, workout_exercise_id, set_index, set_type, reps, load_kg, is_completed, completed_at)
       VALUES ('set-2', 'workout-ex-1', 2, 'drop', 6, 30, 1, '2026-01-02T10:15:00Z')`).run();
     db.native.prepare(`INSERT INTO exercises (id, name, primary_muscles_json, secondary_muscles_json, equipment_json, is_custom, created_at, updated_at)

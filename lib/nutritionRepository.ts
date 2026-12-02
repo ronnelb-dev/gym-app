@@ -1,7 +1,16 @@
 import foodCatalog from '@/src/data/usda-foods.json';
 
 import { createLocalId } from '@/lib/ids';
-import { isValidLocalDateKey, scaleNutrients, type MacroTargets, type NutrientValue, type NutritionGoalType } from '@/lib/nutritionRules';
+import {
+  fromFixedNutrientAmount,
+  isValidLocalDateKey,
+  rescaleNutrientSnapshot,
+  scaleNutrientsToFixed,
+  toFixedNutrientAmount,
+  type MacroTargets,
+  type NutrientValue,
+  type NutritionGoalType,
+} from '@/lib/nutritionRules';
 
 export type NutritionDatabase = {
   getFirstAsync<T>(sql: string, ...values: (string | number | null)[]): Promise<T | null>;
@@ -81,6 +90,16 @@ const nutrientLabels: Record<string, { label: string; unit: 'kcal' | 'g' | 'mg' 
   fiber_g: { label: 'Fiber', unit: 'g' },
   sugar_g: { label: 'Sugar', unit: 'g' },
   sodium_mg: { label: 'Sodium', unit: 'mg' },
+  saturated_fat_g: { label: 'Saturated fat', unit: 'g' },
+  cholesterol_mg: { label: 'Cholesterol', unit: 'mg' },
+  calcium_mg: { label: 'Calcium', unit: 'mg' },
+  iron_mg: { label: 'Iron', unit: 'mg' },
+  magnesium_mg: { label: 'Magnesium', unit: 'mg' },
+  phosphorus_mg: { label: 'Phosphorus', unit: 'mg' },
+  potassium_mg: { label: 'Potassium', unit: 'mg' },
+  zinc_mg: { label: 'Zinc', unit: 'mg' },
+  vitamin_c_mg: { label: 'Vitamin C', unit: 'mg' },
+  caffeine_mg: { label: 'Caffeine', unit: 'mg' },
 };
 
 function q(value: string): string { return `'${value.replaceAll("'", "''")}'`; }
@@ -94,9 +113,9 @@ export async function ensureFoodCatalogSeeded(db: NutritionDatabase) {
     for (let start = 0; start < catalog.foods.length; start += 250) {
       const batch = catalog.foods.slice(start, start + 250);
       const foodRows = batch.map((food) => `(${q(food.id)}, 'usda', ${q(food.sourceFoodId)}, ${q(food.name)}, 0, 0, NULL, ${q(nowIso())}, ${q(nowIso())})`).join(',');
-      const nutrientRows = batch.flatMap((food) => Object.entries(food.nutrients).map(([key, nutrient]) => `(${q(food.id)}, ${q(key)}, ${nutrient.amountPer100g}, ${q(nutrient.unit)}, ${q(NUTRIENT_LABEL)})`)).join(',');
+      const nutrientRows = batch.flatMap((food) => Object.entries(food.nutrients).map(([key, nutrient]) => `(${q(food.id)}, ${q(key)}, ${toFixedNutrientAmount(nutrient.amountPer100g)}, ${q(nutrient.unit)}, ${q(NUTRIENT_LABEL)})`)).join(',');
       await db.execAsync(`INSERT OR IGNORE INTO foods (id, source, source_food_id, name, is_custom, is_favorite, brand, created_at, updated_at) VALUES ${foodRows};`);
-      await db.execAsync(`INSERT OR IGNORE INTO food_nutrients (food_id, nutrient_key, amount_per_100g, unit, source_label) VALUES ${nutrientRows};`);
+      await db.execAsync(`INSERT OR IGNORE INTO food_nutrients (food_id, nutrient_key, amount_per_100g_scaled, unit, source_label) VALUES ${nutrientRows};`);
     }
     await db.runAsync(
       'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
@@ -107,15 +126,15 @@ export async function ensureFoodCatalogSeeded(db: NutritionDatabase) {
 }
 
 async function nutrientsForFood(db: NutritionDatabase, foodId: string): Promise<FoodNutrient[]> {
-  const rows = await db.getAllAsync<{ nutrient_key: string; amount_per_100g: number; unit: 'kcal' | 'g' | 'mg' }>(
-    'SELECT nutrient_key, amount_per_100g, unit FROM food_nutrients WHERE food_id = ? ORDER BY nutrient_key', foodId,
+  const rows = await db.getAllAsync<{ nutrient_key: string; amount_per_100g_scaled: number; unit: 'kcal' | 'g' | 'mg' }>(
+    'SELECT nutrient_key, amount_per_100g_scaled, unit FROM food_nutrients WHERE food_id = ? ORDER BY nutrient_key', foodId,
   );
-  return rows.map((row) => ({ key: row.nutrient_key, amount: row.amount_per_100g, amountPer100g: row.amount_per_100g, unit: row.unit }));
+  return rows.map((row) => ({ key: row.nutrient_key, amount: fromFixedNutrientAmount(row.amount_per_100g_scaled), amountPer100g: fromFixedNutrientAmount(row.amount_per_100g_scaled), unit: row.unit }));
 }
 
 type FoodJoinRow = Omit<Food, 'nutrients'> & {
   nutrient_key: string | null;
-  amount_per_100g: number | null;
+  amount_per_100g_scaled: number | null;
   unit: 'kcal' | 'g' | 'mg' | null;
 };
 
@@ -127,8 +146,9 @@ function groupFoodRows(rows: FoodJoinRow[]): Food[] {
       food = { id: row.id, source: row.source, source_food_id: row.source_food_id, name: row.name, brand: row.brand, serving_description: row.serving_description, is_custom: row.is_custom, is_favorite: row.is_favorite, nutrients: [] };
       foods.set(row.id, food);
     }
-    if (row.nutrient_key && row.amount_per_100g !== null && row.unit) {
-      food.nutrients.push({ key: row.nutrient_key, amount: row.amount_per_100g, amountPer100g: row.amount_per_100g, unit: row.unit });
+    if (row.nutrient_key && row.amount_per_100g_scaled !== null && row.unit) {
+      const amount = fromFixedNutrientAmount(row.amount_per_100g_scaled);
+      food.nutrients.push({ key: row.nutrient_key, amount, amountPer100g: amount, unit: row.unit });
     }
   }
   return [...foods.values()];
@@ -145,7 +165,7 @@ export async function searchFoods(db: NutritionDatabase, query: string, limit = 
       ORDER BY is_favorite DESC, is_custom DESC, name COLLATE NOCASE LIMIT ?
     )
     SELECT f.id, f.source, f.source_food_id, f.name, f.brand, f.serving_description, f.is_custom, f.is_favorite,
-      n.nutrient_key, n.amount_per_100g, n.unit
+      n.nutrient_key, n.amount_per_100g_scaled, n.unit
     FROM matching f LEFT JOIN food_nutrients n ON n.food_id = f.id
     ORDER BY f.is_favorite DESC, f.is_custom DESC, f.name COLLATE NOCASE, n.nutrient_key
   `, trimmed, pattern, pattern, Math.max(1, Math.min(limit, 100)));
@@ -166,7 +186,7 @@ export async function listRecentFoods(db: NutritionDatabase, limit = 10): Promis
       SELECT food_id, MAX(consumed_at) AS last_used FROM food_logs WHERE deleted_at IS NULL AND food_id IS NOT NULL GROUP BY food_id ORDER BY last_used DESC LIMIT ?
     )
     SELECT f.id, f.source, f.source_food_id, f.name, f.brand, f.serving_description, f.is_custom, f.is_favorite,
-      n.nutrient_key, n.amount_per_100g, n.unit
+      n.nutrient_key, n.amount_per_100g_scaled, n.unit
     FROM recent r JOIN foods f ON f.id = r.food_id LEFT JOIN food_nutrients n ON n.food_id = f.id
     WHERE f.deleted_at IS NULL ORDER BY r.last_used DESC, f.name COLLATE NOCASE, n.nutrient_key
   `, limit);
@@ -180,7 +200,7 @@ export async function listFavoriteFoods(db: NutritionDatabase, limit = 20): Prom
       FROM foods WHERE deleted_at IS NULL AND is_favorite = 1 ORDER BY name COLLATE NOCASE LIMIT ?
     )
     SELECT f.id, f.source, f.source_food_id, f.name, f.brand, f.serving_description, f.is_custom, f.is_favorite,
-      n.nutrient_key, n.amount_per_100g, n.unit
+      n.nutrient_key, n.amount_per_100g_scaled, n.unit
     FROM favorites f LEFT JOIN food_nutrients n ON n.food_id = f.id ORDER BY f.name COLLATE NOCASE, n.nutrient_key
   `, limit);
   return groupFoodRows(rows);
@@ -223,8 +243,8 @@ export async function saveCustomFood(db: NutritionDatabase, input: CustomFoodInp
     }
     for (const [key, value] of Object.entries(input.nutrientsPer100g)) {
       if (value === undefined || !nutrientLabels[key]) continue;
-      await db.runAsync(`INSERT INTO food_nutrients (food_id, nutrient_key, amount_per_100g, unit, source_label)
-        VALUES (?, ?, ?, ?, 'User entered')`, id, key, value, nutrientLabels[key].unit);
+      await db.runAsync(`INSERT INTO food_nutrients (food_id, nutrient_key, amount_per_100g_scaled, unit, source_label)
+        VALUES (?, ?, ?, ?, 'User entered')`, id, key, toFixedNutrientAmount(value), nutrientLabels[key].unit);
     }
   });
   return id;
@@ -252,7 +272,15 @@ export async function saveFoodLog(db: NutritionDatabase, input: FoodLogInput): P
   if (!food) throw new Error('This food is no longer available.');
   const id = input.id ?? createLocalId();
   const timestamp = nowIso();
-  const scaled = scaleNutrients(food.nutrients.map(({ key, amount, unit }) => ({ key, amount, unit })), input.grams);
+  const previous = input.id ? await getFoodLog(db, input.id) : null;
+  const previousFixed = previous?.food_id === food.id
+    ? await db.getAllAsync<{ nutrient_key: string; amount_scaled: number; unit: 'kcal' | 'g' | 'mg' }>(
+      'SELECT nutrient_key, amount_scaled, unit FROM food_log_nutrients WHERE food_log_id = ? ORDER BY nutrient_key', input.id!,
+    )
+    : [];
+  const scaled = previous && previous.food_id === food.id && previousFixed.length > 0
+    ? rescaleNutrientSnapshot(previousFixed.map((row) => ({ key: row.nutrient_key, amountScaled: row.amount_scaled, unit: row.unit })), previous.consumed_grams, input.grams)
+    : scaleNutrientsToFixed(food.nutrients.map(({ key, amount, unit }) => ({ key, amount, unit })), input.grams);
   await db.withTransactionAsync(async () => {
     await db.runAsync(`INSERT INTO food_logs (id, food_id, food_name_snapshot, brand_snapshot, consumed_grams, meal_type, consumed_at, local_date, notes, source_kind, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)
@@ -262,7 +290,7 @@ export async function saveFoodLog(db: NutritionDatabase, input: FoodLogInput): P
     id, food.id, food.name, food.brand, input.grams, input.mealType, input.consumedAt, input.localDate, input.notes?.trim() || null, timestamp, timestamp);
     await db.runAsync('DELETE FROM food_log_nutrients WHERE food_log_id = ?', id);
     for (const nutrient of scaled) {
-      await db.runAsync('INSERT INTO food_log_nutrients (food_log_id, nutrient_key, amount, unit) VALUES (?, ?, ?, ?)', id, nutrient.key, nutrient.amount, nutrient.unit);
+      await db.runAsync('INSERT INTO food_log_nutrients (food_log_id, nutrient_key, amount_scaled, unit) VALUES (?, ?, ?, ?)', id, nutrient.key, nutrient.amountScaled, nutrient.unit);
     }
   });
   return id;
@@ -271,14 +299,14 @@ export async function saveFoodLog(db: NutritionDatabase, input: FoodLogInput): P
 export async function getFoodLog(db: NutritionDatabase, logId: string): Promise<FoodLog | null> {
   const log = await db.getFirstAsync<Omit<FoodLog, 'nutrients'>>('SELECT id, food_id, food_name_snapshot, brand_snapshot, consumed_grams, meal_type, consumed_at, local_date, notes FROM food_logs WHERE id = ? AND deleted_at IS NULL', logId);
   if (!log) return null;
-  const nutrients = await db.getAllAsync<{ nutrient_key: string; amount: number; unit: 'kcal' | 'g' | 'mg' }>('SELECT nutrient_key, amount, unit FROM food_log_nutrients WHERE food_log_id = ? ORDER BY nutrient_key', logId);
-  return { ...log, nutrients: nutrients.map((item) => ({ key: item.nutrient_key, amount: item.amount, unit: item.unit })) };
+  const nutrients = await db.getAllAsync<{ nutrient_key: string; amount_scaled: number; unit: 'kcal' | 'g' | 'mg' }>('SELECT nutrient_key, amount_scaled, unit FROM food_log_nutrients WHERE food_log_id = ? ORDER BY nutrient_key', logId);
+  return { ...log, nutrients: nutrients.map((item) => ({ key: item.nutrient_key, amount: fromFixedNutrientAmount(item.amount_scaled), unit: item.unit })) };
 }
 
 export async function listFoodLogs(db: NutritionDatabase, date: string): Promise<FoodLog[]> {
-  const rows = await db.getAllAsync<Omit<FoodLog, 'nutrients'> & { nutrient_key: string | null; nutrient_amount: number | null; nutrient_unit: 'kcal' | 'g' | 'mg' | null }>(`
+  const rows = await db.getAllAsync<Omit<FoodLog, 'nutrients'> & { nutrient_key: string | null; nutrient_amount_scaled: number | null; nutrient_unit: 'kcal' | 'g' | 'mg' | null }>(`
     SELECT l.id, l.food_id, l.food_name_snapshot, l.brand_snapshot, l.consumed_grams, l.meal_type, l.consumed_at, l.local_date, l.notes,
-      n.nutrient_key, n.amount AS nutrient_amount, n.unit AS nutrient_unit
+      n.nutrient_key, n.amount_scaled AS nutrient_amount_scaled, n.unit AS nutrient_unit
     FROM food_logs l LEFT JOIN food_log_nutrients n ON n.food_log_id = l.id
     WHERE l.local_date = ? AND l.deleted_at IS NULL ORDER BY l.consumed_at, l.id
   `, date);
@@ -289,7 +317,7 @@ export async function listFoodLogs(db: NutritionDatabase, date: string): Promise
       log = { id: row.id, food_id: row.food_id, food_name_snapshot: row.food_name_snapshot, brand_snapshot: row.brand_snapshot, consumed_grams: row.consumed_grams, meal_type: row.meal_type, consumed_at: row.consumed_at, local_date: row.local_date, notes: row.notes, nutrients: [] };
       logs.set(row.id, log);
     }
-    if (row.nutrient_key && row.nutrient_amount !== null && row.nutrient_unit) log.nutrients.push({ key: row.nutrient_key, amount: row.nutrient_amount, unit: row.nutrient_unit });
+    if (row.nutrient_key && row.nutrient_amount_scaled !== null && row.nutrient_unit) log.nutrients.push({ key: row.nutrient_key, amount: fromFixedNutrientAmount(row.nutrient_amount_scaled), unit: row.nutrient_unit });
   }
   return [...logs.values()];
 }
@@ -300,12 +328,12 @@ export async function deleteFoodLog(db: NutritionDatabase, logId: string) {
 }
 
 export async function getDailyNutrientTotals(db: NutritionDatabase, date: string): Promise<Record<string, NutrientValue>> {
-  const rows = await db.getAllAsync<{ nutrient_key: string; amount: number; unit: 'kcal' | 'g' | 'mg' }>(`
-    SELECT n.nutrient_key, SUM(n.amount) AS amount, n.unit
+  const rows = await db.getAllAsync<{ nutrient_key: string; amount_scaled: number; unit: 'kcal' | 'g' | 'mg' }>(`
+    SELECT n.nutrient_key, SUM(n.amount_scaled) AS amount_scaled, n.unit
     FROM food_log_nutrients n JOIN food_logs l ON l.id = n.food_log_id
     WHERE l.local_date = ? AND l.deleted_at IS NULL GROUP BY n.nutrient_key, n.unit
   `, date);
-  return Object.fromEntries(rows.map((row) => [row.nutrient_key, { key: row.nutrient_key, amount: row.amount, unit: row.unit }]));
+  return Object.fromEntries(rows.map((row) => [row.nutrient_key, { key: row.nutrient_key, amount: fromFixedNutrientAmount(row.amount_scaled), unit: row.unit }]));
 }
 
 export async function getNutritionProfile(db: NutritionDatabase): Promise<NutritionProfile | null> {

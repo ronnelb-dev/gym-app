@@ -5,11 +5,10 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Button, Card, Field, Heading, Label, Screen } from '@/components/AppUI';
 import { theme } from '@/constants/theme';
 import { getDatabase } from '@/lib/database';
-import { getFood, getFoodLog, saveFoodLog, type Food, type FoodLog } from '@/lib/nutritionRepository';
+import { foodNutrientLabels, getFood, getFoodLog, saveFoodLog, type Food, type FoodLog } from '@/lib/nutritionRepository';
 import { currentLocalDateKey, displayNutrientAmount, parsePositiveAmount, scaleNutrients } from '@/lib/nutritionRules';
 
 const meals: FoodLog['meal_type'][] = ['breakfast', 'lunch', 'dinner', 'snack', 'other'];
-const labels: Record<string, string> = { energy_kcal: 'Calories', protein_g: 'Protein', carbohydrate_g: 'Carbohydrate', fat_g: 'Fat', fiber_g: 'Fiber', sugar_g: 'Sugar', sodium_mg: 'Sodium' };
 
 export default function FoodLogScreen() {
   const { foodId, logId, date, meal } = useLocalSearchParams<{ foodId?: string; logId?: string; date?: string; meal?: string }>();
@@ -86,7 +85,7 @@ export default function FoodLogScreen() {
       </Card>
       <Card>
         <Field label="Amount (grams)" value={grams} onChangeText={setGrams} keyboardType="decimal-pad" placeholder="100" />
-        <View style={styles.preview}>{scaled.map((nutrient) => <View key={nutrient.key} style={styles.previewRow}><Text style={styles.meta}>{labels[nutrient.key] ?? nutrient.key}</Text><Text style={styles.value}>{displayNutrientAmount(nutrient)} {nutrient.unit}</Text></View>)}</View>
+        <View style={styles.preview}>{scaled.map((nutrient) => <View key={nutrient.key} style={styles.previewRow}><Text style={styles.meta}>{foodNutrientLabels[nutrient.key]?.label ?? nutrient.key}</Text><Text style={styles.value}>{displayNutrientAmount(nutrient)} {nutrient.unit}</Text></View>)}</View>
       </Card>
       <Card>
         <Label>MEAL</Label>
