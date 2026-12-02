@@ -248,10 +248,214 @@ async function migrateFromV2(db: MigrationDatabase) {
   `);
 }
 
+async function migrateFromV4(db: MigrationDatabase) {
+  await db.execAsync(`
+    ALTER TABLE routines ADD COLUMN owner_id TEXT;
+    ALTER TABLE routine_exercises ADD COLUMN owner_id TEXT;
+    ALTER TABLE workout_sessions ADD COLUMN owner_id TEXT;
+    ALTER TABLE workout_exercises ADD COLUMN owner_id TEXT;
+    ALTER TABLE set_entries ADD COLUMN owner_id TEXT;
+    ALTER TABLE food_nutrients ADD COLUMN owner_id TEXT;
+    ALTER TABLE food_log_nutrients ADD COLUMN owner_id TEXT;
+
+    CREATE TABLE sync_queue (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      owner_id TEXT,
+      operation TEXT NOT NULL CHECK (operation IN ('upsert', 'delete')),
+      queued_at TEXT NOT NULL,
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      last_error_code TEXT,
+      UNIQUE (entity_type, entity_id)
+    );
+    CREATE INDEX sync_queue_pending_idx ON sync_queue(queued_at, id);
+
+    CREATE TABLE sync_state (
+      entity_type TEXT PRIMARY KEY NOT NULL,
+      cursor_updated_at TEXT,
+      cursor_id TEXT,
+      last_successful_sync_at TEXT,
+      device_id TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO app_settings (key, value) VALUES ('sync_current_owner_id', '');
+    INSERT OR IGNORE INTO app_settings (key, value) VALUES ('sync_linked_owner_id', '');
+    INSERT OR IGNORE INTO app_settings (key, value) VALUES ('sync_remote_apply', 'false');
+  `);
+
+  const definitions = [
+    { table: 'routines', entity: 'routines', id: 'id', owner: 'NEW.owner_id' },
+    { table: 'routine_exercises', entity: 'routine_exercises', id: 'id', owner: "COALESCE(NEW.owner_id, (SELECT owner_id FROM routines WHERE id = NEW.routine_id))" },
+    { table: 'workout_sessions', entity: 'workout_sessions', id: 'id', owner: 'NEW.owner_id' },
+    { table: 'workout_exercises', entity: 'workout_exercises', id: 'id', owner: "COALESCE(NEW.owner_id, (SELECT owner_id FROM workout_sessions WHERE id = NEW.session_id))" },
+    { table: 'set_entries', entity: 'set_entries', id: 'id', owner: "COALESCE(NEW.owner_id, (SELECT owner_id FROM workout_exercises WHERE id = NEW.workout_exercise_id))" },
+    { table: 'exercises', entity: 'exercises', id: 'id', owner: 'NEW.owner_id', filter: 'NEW.is_custom = 1', oldFilter: 'OLD.is_custom = 1' },
+    { table: 'nutrition_profile', entity: 'nutrition_profile', id: 'id', owner: 'NEW.owner_id' },
+    { table: 'foods', entity: 'foods', id: 'id', owner: 'NEW.owner_id', filter: "NEW.is_custom = 1 AND NEW.source = 'custom'", oldFilter: "OLD.is_custom = 1 AND OLD.source = 'custom'" },
+    { table: 'food_logs', entity: 'food_logs', id: 'id', owner: 'NEW.owner_id' },
+    { table: 'nutrition_goals', entity: 'nutrition_goals', id: 'id', owner: 'NEW.owner_id' },
+    { table: 'food_nutrients', entity: 'foods', id: 'food_id', owner: "COALESCE(NEW.owner_id, (SELECT owner_id FROM foods WHERE id = NEW.food_id))", filter: "EXISTS (SELECT 1 FROM foods WHERE id = NEW.food_id AND is_custom = 1)", oldFilter: "EXISTS (SELECT 1 FROM foods WHERE id = OLD.food_id AND is_custom = 1)" },
+    { table: 'food_log_nutrients', entity: 'food_logs', id: 'food_log_id', owner: "COALESCE(NEW.owner_id, (SELECT owner_id FROM food_logs WHERE id = NEW.food_log_id))" },
+  ];
+
+  for (const definition of definitions) {
+    const { table, entity, id, owner } = definition;
+    const customFilter = 'filter' in definition ? definition.filter : '1 = 1';
+    const oldCustomFilter = 'oldFilter' in definition ? definition.oldFilter : '1 = 1';
+    const ignoreRemoteApply = "(SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'";
+    if (table !== 'food_nutrients' && table !== 'food_log_nutrients') {
+      const parentOwner = table === 'routine_exercises'
+        ? '(SELECT owner_id FROM routines WHERE id = NEW.routine_id)'
+        : table === 'workout_exercises'
+          ? '(SELECT owner_id FROM workout_sessions WHERE id = NEW.session_id)'
+          : table === 'set_entries'
+            ? '(SELECT owner_id FROM workout_exercises WHERE id = NEW.workout_exercise_id)'
+            : 'NULL';
+      const ownerValue = `COALESCE(NEW.owner_id, ${parentOwner}, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), ''))`;
+      await db.execAsync(`
+        CREATE TRIGGER sync_${table}_assign_owner_insert AFTER INSERT ON ${table}
+        WHEN NEW.owner_id IS NULL AND (${ownerValue}) IS NOT NULL
+        BEGIN
+          UPDATE ${table} SET owner_id = ${ownerValue} WHERE ${id} = NEW.${id};
+        END;
+      `);
+      if (table === 'foods') {
+        await db.execAsync(`
+          CREATE TRIGGER sync_${table}_capture_insert AFTER INSERT ON ${table}
+          WHEN ${ignoreRemoteApply} AND ${customFilter}
+          BEGIN
+            INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+            VALUES ('${entity}', NEW.${id}, COALESCE(NEW.owner_id, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '')), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+          END;
+
+          CREATE TRIGGER sync_${table}_capture_update AFTER UPDATE ON ${table}
+          WHEN ${ignoreRemoteApply} AND (${customFilter} OR ${oldCustomFilter})
+          BEGIN
+            INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+            VALUES ('${entity}', NEW.${id}, COALESCE(NEW.owner_id, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '')), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+          END;
+
+          CREATE TRIGGER sync_${table}_capture_delete AFTER DELETE ON ${table}
+          WHEN ${ignoreRemoteApply} AND ${oldCustomFilter}
+          BEGIN
+            INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+            VALUES ('${entity}', OLD.${id}, COALESCE(OLD.owner_id, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '')), 'delete', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'delete', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+          END;
+        `);
+      } else {
+        await db.execAsync(`
+          CREATE TRIGGER sync_${table}_capture_insert AFTER INSERT ON ${table}
+          WHEN ${ignoreRemoteApply} AND ${customFilter}
+          BEGIN
+            INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+            VALUES ('${entity}', NEW.${id}, COALESCE(NEW.owner_id, ${parentOwner}, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '')), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+          END;
+
+          CREATE TRIGGER sync_${table}_capture_update AFTER UPDATE ON ${table}
+          WHEN ${ignoreRemoteApply} AND (${customFilter} OR ${oldCustomFilter})
+          BEGIN
+            INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+            VALUES ('${entity}', NEW.${id}, COALESCE(NEW.owner_id, ${parentOwner}, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '')), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+          END;
+
+          CREATE TRIGGER sync_${table}_capture_delete AFTER DELETE ON ${table}
+          WHEN ${ignoreRemoteApply} AND (${oldCustomFilter})
+          BEGIN
+            INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+            VALUES ('${entity}', OLD.${id}, OLD.owner_id, 'delete', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'delete', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+          END;
+        `);
+      }
+    } else {
+      const parentId = table === 'food_nutrients' ? 'food_id' : 'food_log_id';
+      const parentTable = table === 'food_nutrients' ? 'foods' : 'food_logs';
+      const parentFilter = table === 'food_nutrients' ? ' AND is_custom = 1' : '';
+      await db.execAsync(`
+        CREATE TRIGGER sync_${table}_assign_owner_insert AFTER INSERT ON ${table}
+        WHEN NEW.owner_id IS NULL AND (SELECT owner_id FROM ${parentTable} WHERE id = NEW.${parentId}) IS NOT NULL
+        BEGIN
+          UPDATE ${table} SET owner_id = (SELECT owner_id FROM ${parentTable} WHERE id = NEW.${parentId}) WHERE ${parentId} = NEW.${parentId} AND nutrient_key = NEW.nutrient_key;
+        END;
+
+        CREATE TRIGGER sync_${table}_capture_insert AFTER INSERT ON ${table}
+        WHEN ${ignoreRemoteApply} AND EXISTS (SELECT 1 FROM ${parentTable} WHERE id = NEW.${parentId}${parentFilter})
+        BEGIN
+          INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+          SELECT '${entity}', NEW.${parentId}, COALESCE(NEW.owner_id, owner_id, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '')), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM ${parentTable} WHERE id = NEW.${parentId}
+          ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+        END;
+
+        CREATE TRIGGER sync_${table}_capture_update AFTER UPDATE ON ${table}
+        WHEN ${ignoreRemoteApply} AND EXISTS (SELECT 1 FROM ${parentTable} WHERE id = NEW.${parentId}${parentFilter})
+        BEGIN
+          INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+          SELECT '${entity}', NEW.${parentId}, COALESCE(NEW.owner_id, owner_id, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '')), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM ${parentTable} WHERE id = NEW.${parentId}
+          ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+        END;
+
+        CREATE TRIGGER sync_${table}_capture_delete AFTER DELETE ON ${table}
+        WHEN ${ignoreRemoteApply} AND EXISTS (SELECT 1 FROM ${parentTable} WHERE id = OLD.${parentId}${parentFilter})
+        BEGIN
+          INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+          VALUES ('${entity}', OLD.${parentId}, OLD.owner_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+          ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+        END;
+      `);
+    }
+  }
+
+  await db.execAsync(`
+    CREATE TRIGGER sync_catalog_food_favorite AFTER UPDATE OF is_favorite ON foods
+    WHEN (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'
+      AND NEW.is_custom = 0 AND OLD.is_custom = 0 AND NEW.is_favorite <> OLD.is_favorite
+    BEGIN
+      INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+      VALUES ('catalog_food_favorites', NEW.id, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), ''), CASE WHEN NEW.is_favorite = 1 THEN 'upsert' ELSE 'delete' END, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = excluded.operation, queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+    END;
+
+    CREATE TRIGGER sync_user_setting_insert AFTER INSERT ON app_settings
+    WHEN NEW.key IN ('default_rest_seconds', 'auto_start_rest')
+      AND (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'
+    BEGIN
+      INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+      VALUES ('user_settings', NEW.key, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), ''), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+    END;
+
+    CREATE TRIGGER sync_user_setting_update AFTER UPDATE ON app_settings
+    WHEN NEW.key IN ('default_rest_seconds', 'auto_start_rest')
+      AND (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'
+    BEGIN
+      INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+      VALUES ('user_settings', NEW.key, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), ''), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+    END;
+
+    INSERT OR IGNORE INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+      SELECT 'catalog_food_favorites', id, NULL, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      FROM foods
+      WHERE is_custom = 0 AND is_favorite = 1;
+
+    INSERT OR IGNORE INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+      SELECT 'user_settings', key, NULL, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      FROM app_settings
+      WHERE (key = 'default_rest_seconds' AND value <> '90')
+        OR (key = 'auto_start_rest' AND value <> 'true');
+  `);
+}
+
 export async function migrateWorkoutDatabase(db: MigrationDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   let version = row?.user_version ?? 0;
-  if (version > 4) throw new Error(`Workout database version ${version} is newer than this app supports.`);
+  if (version > 5) throw new Error(`Workout database version ${version} is newer than this app supports.`);
 
   if (version === 0) {
     await db.withTransactionAsync(async () => {
@@ -339,6 +543,14 @@ export async function migrateWorkoutDatabase(db: MigrationDatabase): Promise<voi
         CREATE INDEX nutrition_goals_period_idx ON nutrition_goals(starts_on, ends_on) WHERE deleted_at IS NULL;
       `);
       await db.execAsync('PRAGMA user_version = 4');
+    });
+    version = 4;
+  }
+
+  if (version === 4) {
+    await db.withTransactionAsync(async () => {
+      await migrateFromV4(db);
+      await db.execAsync('PRAGMA user_version = 5');
     });
   }
 }

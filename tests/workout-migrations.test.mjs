@@ -4,12 +4,13 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { migrateWorkoutDatabase } from '../lib/workoutMigrations.ts';
 import { createLocalId } from '../lib/ids.ts';
+import { createLocalSyncPort } from '../lib/syncRepository.ts';
 
 test('offline record IDs are valid UUID v4 values', () => {
   assert.match(createLocalId(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });
 
-function legacyDatabase() {
+function legacyDatabase({ existingCatalogFavorite = false } = {}) {
   const native = new DatabaseSync(':memory:');
   native.exec(`
     PRAGMA foreign_keys = ON;
@@ -27,8 +28,14 @@ function legacyDatabase() {
   `);
   return {
     native,
-    getFirstAsync: async (sql) => native.prepare(sql).get(),
-    execAsync: async (sql) => native.exec(sql),
+    getFirstAsync: async (sql, ...values) => native.prepare(sql).get(...values),
+    execAsync: async (sql) => {
+      if (existingCatalogFavorite && sql.includes('PRAGMA user_version = 4')) {
+        native.prepare(`INSERT INTO foods (id, source, source_food_id, name, is_custom, is_favorite, created_at, updated_at)
+          VALUES ('legacy-favorite', 'usda', '123', 'Banana', 0, 1, '2026-01-01', '2026-01-01')`).run();
+      }
+      native.exec(sql);
+    },
     runAsync: async (sql, ...values) => native.prepare(sql).run(...values),
     getAllAsync: async (sql, ...values) => native.prepare(sql).all(...values),
     withTransactionAsync: async (callback) => {
@@ -55,7 +62,7 @@ test('migration preserves workout history and adds nutrition storage', async () 
       WHERE se.id = 'set-1'
     `).get();
 
-    assert.equal(db.native.prepare('PRAGMA user_version').get().user_version, 4);
+    assert.equal(db.native.prepare('PRAGMA user_version').get().user_version, 5);
     assert.deepEqual({ ...row }, {
       routine_name: 'Push day', target_sets: null, session_name: 'Push day',
       exercise_name_snapshot: 'Bench press', reps: 8, load_kg: 40, rpe: 8,
@@ -81,6 +88,66 @@ test('migration preserves workout history and adds nutrition storage', async () 
       VALUES ('custom-1', 'Band pull apart', '["Shoulders"]', '[]', '["Band"]', 1, '2026-01-03', '2026-01-03')`).run();
     assert.equal(db.native.prepare('SELECT set_type FROM set_entries WHERE id = ?').get('set-2').set_type, 'drop');
     assert.equal(db.native.prepare('SELECT name FROM exercises WHERE id = ?').get('custom-1').name, 'Band pull apart');
+  } finally {
+    db.native.close();
+  }
+});
+
+test('sync migration captures local edits, deletions, ownership, and suppresses remote echoes', async () => {
+  const db = legacyDatabase();
+  try {
+    await migrateWorkoutDatabase(db);
+    const ownerId = '11111111-1111-4111-8111-111111111111';
+    db.native.prepare("UPDATE app_settings SET value = ? WHERE key = 'sync_current_owner_id'").run(ownerId);
+    db.native.prepare("UPDATE routines SET owner_id = ? WHERE id = 'routine-1'").run(ownerId);
+    db.native.prepare("UPDATE routine_exercises SET owner_id = ? WHERE routine_id = 'routine-1'").run(ownerId);
+    db.native.prepare("UPDATE workout_sessions SET owner_id = ? WHERE id = 'session-1'").run(ownerId);
+    db.native.prepare("UPDATE workout_exercises SET owner_id = ? WHERE session_id = 'session-1'").run(ownerId);
+    db.native.prepare("UPDATE set_entries SET owner_id = ? WHERE workout_exercise_id = 'workout-ex-1'").run(ownerId);
+
+    const routineOwner = db.native.prepare("SELECT owner_id FROM routines WHERE id = 'routine-1'").get().owner_id;
+    assert.equal(routineOwner, ownerId);
+    assert.equal(db.native.prepare("SELECT owner_id FROM set_entries WHERE id = 'set-1'").get().owner_id, ownerId);
+    assert.equal(db.native.prepare("SELECT operation FROM sync_queue WHERE entity_type = 'routines' AND entity_id = 'routine-1'").get().operation, 'upsert');
+
+    db.native.prepare("DELETE FROM routine_exercises WHERE id = 'routine-ex-1'").run();
+    assert.equal(db.native.prepare("SELECT operation FROM sync_queue WHERE entity_type = 'routine_exercises' AND entity_id = 'routine-ex-1'").get().operation, 'delete');
+
+    db.native.prepare(`INSERT INTO foods (id, source, name, is_custom, created_at, updated_at)
+      VALUES ('custom-food-sync', 'custom', 'Oats', 1, '2026-01-01', '2026-01-01')`).run();
+    db.native.prepare(`INSERT INTO food_nutrients (food_id, nutrient_key, amount_per_100g_scaled, unit)
+      VALUES ('custom-food-sync', 'energy_kcal', 389000000, 'kcal')`).run();
+    assert.equal(db.native.prepare("SELECT operation FROM sync_queue WHERE entity_type = 'foods' AND entity_id = 'custom-food-sync'").get().operation, 'upsert');
+    db.native.prepare("DELETE FROM foods WHERE id = 'custom-food-sync'").run();
+    assert.equal(db.native.prepare("SELECT operation FROM sync_queue WHERE entity_type = 'foods' AND entity_id = 'custom-food-sync'").get().operation, 'delete');
+
+    db.native.prepare(`INSERT INTO foods (id, source, source_food_id, name, is_custom, is_favorite, created_at, updated_at)
+      VALUES ('usda-favorite', 'usda', '2', 'Banana', 0, 0, '2026-01-01', '2026-01-01')`).run();
+    db.native.prepare("UPDATE foods SET is_favorite = 1 WHERE id = 'usda-favorite'").run();
+    assert.equal(db.native.prepare("SELECT operation FROM sync_queue WHERE entity_type = 'catalog_food_favorites' AND entity_id = 'usda-favorite'").get().operation, 'upsert');
+
+    db.native.prepare("UPDATE app_settings SET value = 'true' WHERE key = 'sync_remote_apply'").run();
+    const before = db.native.prepare('SELECT COUNT(*) AS count FROM sync_queue').get().count;
+    db.native.prepare("UPDATE routines SET notes = 'remote change' WHERE id = 'routine-1'").run();
+    assert.equal(db.native.prepare('SELECT COUNT(*) AS count FROM sync_queue').get().count, before);
+  } finally {
+    db.native.close();
+  }
+});
+
+test('sync migration queues a catalog favorite that existed before account sync', async () => {
+  const db = legacyDatabase({ existingCatalogFavorite: true });
+  try {
+    await migrateWorkoutDatabase(db);
+    const queued = db.native.prepare(`SELECT owner_id, operation FROM sync_queue
+      WHERE entity_type = 'catalog_food_favorites' AND entity_id = 'legacy-favorite'`).get();
+    assert.equal(queued.owner_id, null);
+    assert.equal(queued.operation, 'upsert');
+
+    const ownerId = '11111111-1111-4111-8111-111111111111';
+    await createLocalSyncPort(async () => db).prepareOwner(ownerId);
+    assert.equal(db.native.prepare(`SELECT owner_id FROM sync_queue
+      WHERE entity_type = 'catalog_food_favorites' AND entity_id = 'legacy-favorite'`).get().owner_id, ownerId);
   } finally {
     db.native.close();
   }

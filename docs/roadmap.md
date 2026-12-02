@@ -20,7 +20,8 @@ Implementation phases below are build order, not separate public releases. The f
 
 - Offline USDA food catalog, custom food editor, gram-based diary, nutrient snapshots and summaries.
 - Profile inputs, versioned TDEE estimate, editable energy and macro targets; weigh-in history remains a later optional addition.
-- Optional account creation, guest-data linking, offline outbox sync, conflict handling, export/account deletion remain a distinct follow-on before v1 ships.
+- Optional email/password account, explicit guest-data linking, SQLite outbox, Supabase row-level security schema, tombstones, sync status, and account deletion are implemented behind optional environment configuration.
+- Apply the schema and deploy the deletion function using [account sync setup](account-sync-setup.md), then validate authentication, RLS, and multi-device behavior against a provisioned Supabase project before shipping.
 
 ## Phase 3: Local music
 

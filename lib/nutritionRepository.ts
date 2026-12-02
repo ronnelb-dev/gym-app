@@ -117,6 +117,18 @@ export async function ensureFoodCatalogSeeded(db: NutritionDatabase) {
       await db.execAsync(`INSERT OR IGNORE INTO foods (id, source, source_food_id, name, is_custom, is_favorite, brand, created_at, updated_at) VALUES ${foodRows};`);
       await db.execAsync(`INSERT OR IGNORE INTO food_nutrients (food_id, nutrient_key, amount_per_100g_scaled, unit, source_label) VALUES ${nutrientRows};`);
     }
+    const owner = await db.getFirstAsync<{ value: string }>("SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'");
+    if (owner?.value) {
+      const pendingFavorites = await db.getAllAsync<{ key: string }>(
+        'SELECT key FROM app_settings WHERE key LIKE ?',
+        `sync_catalog_food_favorite:${owner.value}:%`,
+      );
+      for (const { key } of pendingFavorites) {
+        const foodId = key.slice(`sync_catalog_food_favorite:${owner.value}:`.length);
+        await db.runAsync('UPDATE foods SET is_favorite = 1 WHERE id = ? AND is_custom = 0', foodId);
+        await db.runAsync('DELETE FROM app_settings WHERE key = ?', key);
+      }
+    }
     await db.runAsync(
       'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       CATALOG_SETTING,
