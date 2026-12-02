@@ -62,7 +62,7 @@ test('migration preserves workout history and adds nutrition storage', async () 
       WHERE se.id = 'set-1'
     `).get();
 
-    assert.equal(db.native.prepare('PRAGMA user_version').get().user_version, 5);
+    assert.equal(db.native.prepare('PRAGMA user_version').get().user_version, 6);
     assert.deepEqual({ ...row }, {
       routine_name: 'Push day', target_sets: null, session_name: 'Push day',
       exercise_name_snapshot: 'Bench press', reps: 8, load_kg: 40, rpe: 8,
@@ -88,6 +88,26 @@ test('migration preserves workout history and adds nutrition storage', async () 
       VALUES ('custom-1', 'Band pull apart', '["Shoulders"]', '[]', '["Band"]', 1, '2026-01-03', '2026-01-03')`).run();
     assert.equal(db.native.prepare('SELECT set_type FROM set_entries WHERE id = ?').get('set-2').set_type, 'drop');
     assert.equal(db.native.prepare('SELECT name FROM exercises WHERE id = ?').get('custom-1').name, 'Band pull apart');
+  } finally {
+    db.native.close();
+  }
+});
+
+test('migration adds nullable target guidance to active workout exercises', async () => {
+  const db = legacyDatabase();
+  try {
+    await migrateWorkoutDatabase(db);
+    const row = db.native.prepare(`
+      SELECT we.target_sets, we.target_reps_min, we.target_reps_max
+      FROM workout_exercises we
+      WHERE we.id = 'workout-ex-1'
+    `).get();
+
+    assert.deepEqual({ ...row }, {
+      target_sets: null,
+      target_reps_min: null,
+      target_reps_max: null,
+    });
   } finally {
     db.native.close();
   }

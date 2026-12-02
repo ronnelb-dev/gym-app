@@ -452,10 +452,18 @@ async function migrateFromV4(db: MigrationDatabase) {
   `);
 }
 
+async function migrateFromV5(db: MigrationDatabase) {
+  await db.execAsync(`
+    ALTER TABLE workout_exercises ADD COLUMN target_sets INTEGER;
+    ALTER TABLE workout_exercises ADD COLUMN target_reps_min INTEGER;
+    ALTER TABLE workout_exercises ADD COLUMN target_reps_max INTEGER;
+  `);
+}
+
 export async function migrateWorkoutDatabase(db: MigrationDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   let version = row?.user_version ?? 0;
-  if (version > 5) throw new Error(`Workout database version ${version} is newer than this app supports.`);
+  if (version > 6) throw new Error(`Workout database version ${version} is newer than this app supports.`);
 
   if (version === 0) {
     await db.withTransactionAsync(async () => {
@@ -551,6 +559,14 @@ export async function migrateWorkoutDatabase(db: MigrationDatabase): Promise<voi
     await db.withTransactionAsync(async () => {
       await migrateFromV4(db);
       await db.execAsync('PRAGMA user_version = 5');
+    });
+    version = 5;
+  }
+
+  if (version === 5) {
+    await db.withTransactionAsync(async () => {
+      await migrateFromV5(db);
+      await db.execAsync('PRAGMA user_version = 6');
     });
   }
 }
