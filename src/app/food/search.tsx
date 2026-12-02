@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 
 import { Button, Card, Heading, Label, Screen } from '@/components/AppUI';
 import { theme } from '@/constants/theme';
 import { getDatabase } from '@/lib/database';
-import { listFavoriteFoods, listRecentFoods, searchFoods, setFoodFavorite, type Food } from '@/lib/nutritionRepository';
+import { deleteCustomFood, listFavoriteFoods, listRecentFoods, searchFoods, setFoodFavorite, type Food } from '@/lib/nutritionRepository';
 import { displayNutrientAmount } from '@/lib/nutritionRules';
 
 type ListMode = 'search' | 'recent' | 'favorites';
@@ -40,6 +40,19 @@ export default function FoodSearchScreen() {
     await load();
   }
 
+  function confirmDelete(food: Food) {
+    Alert.alert('Delete custom food?', `${food.name} will be removed from search. Existing diary entries will keep their saved nutrition.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => {
+        void (async () => {
+          const db = await getDatabase();
+          await deleteCustomFood(db, food.id);
+          await load();
+        })().catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not delete this food.'));
+      } },
+    ]);
+  }
+
   return <Screen scroll={false}>
     <View style={styles.page}>
       <Heading eyebrow="FOOD DIARY" title="Add food" subtitle="Search the catalog or use a recent food." />
@@ -60,6 +73,7 @@ export default function FoodSearchScreen() {
               <Text style={styles.foodTitle}>{item.name}</Text>
               <Text style={styles.meta}>{energy ? `${displayNutrientAmount({ key: energy.key, amount: energy.amount, unit: energy.unit })} kcal` : 'Calories unavailable'} · {protein ? `${protein.amount} g protein` : 'Protein unavailable'} per 100 g{item.brand ? ` · ${item.brand}` : ''}</Text>
             </Pressable>
+            {item.is_custom ? <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${item.name}`} onPress={() => confirmDelete(item)} style={styles.favorite}><Text style={styles.deleteMark}>×</Text></Pressable> : null}
             <Pressable accessibilityRole="button" accessibilityLabel={item.is_favorite ? 'Remove from favorites' : 'Add to favorites'} onPress={() => void toggleFavorite(item)} style={styles.favorite}><Text style={[styles.star, item.is_favorite === 1 && styles.activeStar]}>{item.is_favorite ? '★' : '☆'}</Text></Pressable>
           </Card>;
         }}
@@ -85,6 +99,7 @@ const styles = StyleSheet.create({
   favorite: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   star: { color: theme.muted, fontSize: 24 },
   activeStar: { color: theme.accent },
+  deleteMark: { color: theme.danger, fontSize: 24, fontWeight: '700' },
   empty: { color: theme.muted, fontSize: 13 },
   customLink: { alignItems: 'center', paddingVertical: 7 },
   link: { color: theme.accent, fontWeight: '800' },

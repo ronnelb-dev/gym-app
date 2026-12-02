@@ -54,7 +54,7 @@ Bottom tabs: **Today**, **Train**, **Food**, **Progress**, and **Profile**. The 
 
 ### Log food and adjust calorie goal
 
-1. Open Food → search the offline USDA bundle, recent foods, favorites, or custom food.
+1. Open Food → search the offline USDA bundle, recent foods, favorites, or custom food. Remove custom foods from the list after confirmation; saved diary nutrient snapshots remain intact.
 2. Enter consumed grams and meal/date/time; preview scaled nutrient values before saving.
 3. Review daily nutrient totals and remaining calories against the active goal. When calculator inputs exist, also show the estimated intake difference from maintenance TDEE.
 4. Set a TDEE-based goal or skip the calculator and use a manual calorie target. Select the 30/45/25 macro percentage split, edit it, or switch to manual macro grams.
