@@ -422,7 +422,7 @@ async function migrateFromV4(db: MigrationDatabase) {
     END;
 
     CREATE TRIGGER sync_user_setting_insert AFTER INSERT ON app_settings
-    WHEN NEW.key IN ('default_rest_seconds', 'auto_start_rest')
+    WHEN NEW.key IN ('default_rest_seconds', 'auto_start_rest', 'weight_display_unit')
       AND (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'
     BEGIN
       INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
@@ -431,7 +431,7 @@ async function migrateFromV4(db: MigrationDatabase) {
     END;
 
     CREATE TRIGGER sync_user_setting_update AFTER UPDATE ON app_settings
-    WHEN NEW.key IN ('default_rest_seconds', 'auto_start_rest')
+    WHEN NEW.key IN ('default_rest_seconds', 'auto_start_rest', 'weight_display_unit')
       AND (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'
     BEGIN
       INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
@@ -448,7 +448,8 @@ async function migrateFromV4(db: MigrationDatabase) {
       SELECT 'user_settings', key, NULL, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now')
       FROM app_settings
       WHERE (key = 'default_rest_seconds' AND value <> '90')
-        OR (key = 'auto_start_rest' AND value <> 'true');
+        OR (key = 'auto_start_rest' AND value <> 'true')
+        OR (key = 'weight_display_unit' AND value <> 'kg');
   `);
 }
 
@@ -460,10 +461,168 @@ async function migrateFromV5(db: MigrationDatabase) {
   `);
 }
 
+async function migrateFromV6(db: MigrationDatabase) {
+  await db.execAsync(`
+    CREATE TABLE body_weight_entries (
+      id TEXT PRIMARY KEY NOT NULL,
+      owner_id TEXT,
+      weight_kg REAL NOT NULL CHECK (weight_kg > 0 AND weight_kg < 1000),
+      measured_at TEXT NOT NULL,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    );
+    CREATE INDEX body_weight_entries_measured_at_idx ON body_weight_entries(measured_at DESC) WHERE deleted_at IS NULL;
+
+    CREATE TRIGGER sync_body_weight_entries_assign_owner_insert AFTER INSERT ON body_weight_entries
+    WHEN NEW.owner_id IS NULL
+      AND NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '') IS NOT NULL
+    BEGIN
+      UPDATE body_weight_entries SET owner_id = NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '') WHERE id = NEW.id;
+    END;
+
+    CREATE TRIGGER sync_body_weight_entries_capture_insert AFTER INSERT ON body_weight_entries
+    WHEN (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'
+    BEGIN
+      INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+      VALUES ('body_weight_entries', NEW.id, COALESCE(NEW.owner_id, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '')), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+    END;
+
+    CREATE TRIGGER sync_body_weight_entries_capture_update AFTER UPDATE ON body_weight_entries
+    WHEN (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'
+    BEGIN
+      INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+      VALUES ('body_weight_entries', NEW.id, COALESCE(NEW.owner_id, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '')), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+    END;
+
+    CREATE TRIGGER sync_body_weight_entries_capture_delete AFTER DELETE ON body_weight_entries
+    WHEN (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'
+    BEGIN
+      INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+      VALUES ('body_weight_entries', OLD.id, OLD.owner_id, 'delete', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'delete', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+    END;
+
+    INSERT OR IGNORE INTO app_settings (key, value) VALUES ('weight_display_unit', 'kg');
+    DROP TRIGGER sync_user_setting_insert;
+    DROP TRIGGER sync_user_setting_update;
+    CREATE TRIGGER sync_user_setting_insert AFTER INSERT ON app_settings
+    WHEN NEW.key IN ('default_rest_seconds', 'auto_start_rest', 'weight_display_unit')
+      AND (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'
+    BEGIN
+      INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+      VALUES ('user_settings', NEW.key, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), ''), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+    END;
+    CREATE TRIGGER sync_user_setting_update AFTER UPDATE ON app_settings
+    WHEN NEW.key IN ('default_rest_seconds', 'auto_start_rest', 'weight_display_unit')
+      AND (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'
+    BEGIN
+      INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+      VALUES ('user_settings', NEW.key, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), ''), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = COALESCE(excluded.owner_id, sync_queue.owner_id), operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+    END;
+  `);
+}
+
+async function migrateFromV7(db: MigrationDatabase) {
+  await db.execAsync(`
+    CREATE TABLE music_tracks (
+      id TEXT PRIMARY KEY NOT NULL,
+      owner_id TEXT,
+      title TEXT NOT NULL,
+      artist TEXT NOT NULL,
+      album TEXT,
+      duration_ms INTEGER,
+      is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    );
+    CREATE TABLE music_playlists (
+      id TEXT PRIMARY KEY NOT NULL,
+      owner_id TEXT,
+      name TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    );
+    CREATE TABLE music_playlist_tracks (
+      id TEXT PRIMARY KEY NOT NULL,
+      owner_id TEXT,
+      playlist_id TEXT NOT NULL REFERENCES music_playlists(id) ON DELETE CASCADE,
+      track_id TEXT NOT NULL REFERENCES music_tracks(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL CHECK (position >= 0),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT,
+      UNIQUE (playlist_id, track_id)
+    );
+    CREATE TABLE music_local_files (
+      track_id TEXT PRIMARY KEY NOT NULL,
+      local_file_uri TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX music_playlist_tracks_order_idx ON music_playlist_tracks(playlist_id, position) WHERE deleted_at IS NULL;
+
+    CREATE TRIGGER sync_music_tracks_assign_owner_insert AFTER INSERT ON music_tracks
+    WHEN NEW.owner_id IS NULL AND NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '') IS NOT NULL
+    BEGIN
+      UPDATE music_tracks SET owner_id = NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '') WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER sync_music_playlists_assign_owner_insert AFTER INSERT ON music_playlists
+    WHEN NEW.owner_id IS NULL AND NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '') IS NOT NULL
+    BEGIN
+      UPDATE music_playlists SET owner_id = NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '') WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER sync_music_playlist_tracks_assign_owner_insert AFTER INSERT ON music_playlist_tracks
+    WHEN NEW.owner_id IS NULL
+    BEGIN
+      UPDATE music_playlist_tracks SET owner_id = COALESCE((SELECT owner_id FROM music_playlists WHERE id = NEW.playlist_id), NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '')) WHERE id = NEW.id;
+    END;
+  `);
+
+  for (const table of ['music_tracks', 'music_playlists', 'music_playlist_tracks']) {
+    const portableTrackFilter = table === 'music_tracks' ? "AND NEW.id LIKE 'sha256:%'" : table === 'music_playlist_tracks' ? "AND NEW.track_id LIKE 'sha256:%'" : '';
+    const portableOldTrackFilter = table === 'music_playlist_tracks' ? "AND OLD.track_id LIKE 'sha256:%'" : '';
+    await db.execAsync(`
+      CREATE TRIGGER sync_${table}_capture_insert AFTER INSERT ON ${table}
+      WHEN (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'
+        AND (SELECT value FROM app_settings WHERE key = 'sync_current_owner_id') <> ''
+        ${portableTrackFilter}
+      BEGIN
+        INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+        VALUES ('${table}', NEW.id, COALESCE(NEW.owner_id, NULLIF((SELECT value FROM app_settings WHERE key = 'sync_current_owner_id'), '')), 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = excluded.owner_id, operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+      END;
+      CREATE TRIGGER sync_${table}_capture_update AFTER UPDATE ON ${table}
+      WHEN (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true'
+        AND COALESCE(NEW.owner_id, '') <> ''
+        ${portableTrackFilter}
+      BEGIN
+        INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+        VALUES ('${table}', NEW.id, NEW.owner_id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = excluded.owner_id, operation = 'upsert', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+      END;
+      CREATE TRIGGER sync_${table}_capture_delete AFTER DELETE ON ${table}
+      WHEN (SELECT value FROM app_settings WHERE key = 'sync_remote_apply') <> 'true' AND COALESCE(OLD.owner_id, '') <> ''
+        ${portableOldTrackFilter}
+      BEGIN
+        INSERT INTO sync_queue (entity_type, entity_id, owner_id, operation, queued_at)
+        VALUES ('${table}', OLD.id, OLD.owner_id, 'delete', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        ON CONFLICT(entity_type, entity_id) DO UPDATE SET owner_id = excluded.owner_id, operation = 'delete', queued_at = excluded.queued_at, attempt_count = 0, last_error_code = NULL;
+      END;
+    `);
+  }
+}
+
 export async function migrateWorkoutDatabase(db: MigrationDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   let version = row?.user_version ?? 0;
-  if (version > 6) throw new Error(`Workout database version ${version} is newer than this app supports.`);
+  if (version > 8) throw new Error(`Workout database version ${version} is newer than this app supports.`);
 
   if (version === 0) {
     await db.withTransactionAsync(async () => {
@@ -567,6 +726,22 @@ export async function migrateWorkoutDatabase(db: MigrationDatabase): Promise<voi
     await db.withTransactionAsync(async () => {
       await migrateFromV5(db);
       await db.execAsync('PRAGMA user_version = 6');
+    });
+    version = 6;
+  }
+
+  if (version === 6) {
+    await db.withTransactionAsync(async () => {
+      await migrateFromV6(db);
+      await db.execAsync('PRAGMA user_version = 7');
+    });
+    version = 7;
+  }
+
+  if (version === 7) {
+    await db.withTransactionAsync(async () => {
+      await migrateFromV7(db);
+      await db.execAsync('PRAGMA user_version = 8');
     });
   }
 }

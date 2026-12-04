@@ -35,7 +35,7 @@ Kinetrek combines exercise guidance, routine planning, workout logging, rest tim
 
 ### Later phase: AI meal estimates
 
-- Paid, auto-renewing subscription with a monthly photo-estimate allowance. Credit count and price are configurable and must be set after provider-cost validation.
+- Paid, auto-renewing subscription with a monthly photo-estimate allowance. Credit count and price remain configurable until the provider benchmark and store products are approved.
 - User selects or captures a meal photo. The service returns candidate foods, portion estimates, confidence or uncertainty cues, calories, and nutrients.
 - User reviews and edits each food and amount before saving. No AI estimate is silently added to the food diary.
 - Raw image is transient and discarded after processing. Persist the reviewed food log and estimate metadata, not the source photo.

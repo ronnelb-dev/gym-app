@@ -68,6 +68,10 @@ export default function FoodScreen() {
     router.push({ pathname: '/food/search', params: { date, meal } });
   }
 
+  function addPhoto(meal: FoodLog['meal_type']) {
+    router.push({ pathname: '/food/photo' as never, params: { date, meal } });
+  }
+
   function confirmDelete(log: FoodLog) {
     Alert.alert('Remove food entry?', `${log.food_name_snapshot} will be removed from this diary day.`, [
       { text: 'Cancel', style: 'cancel' },
@@ -90,6 +94,8 @@ export default function FoodScreen() {
       <Text style={styles.small}>Nutrient totals include values available for the foods you logged; “—” means the source did not provide that nutrient.</Text>
       <View style={styles.nutrientGrid}>{nutrientDisplay.map(([key, label]) => <View key={key} style={styles.nutrient}><Text style={styles.nutrientAmount}>{amount(totals, key, logs.length > 0) ?? '—'}{key.endsWith('_g') ? ' g' : ' mg'}</Text><Text style={styles.small}>{label}{goal && key === 'protein_g' ? ` / ${goal.protein_target_g} g` : goal && key === 'carbohydrate_g' ? ` / ${goal.carbohydrate_target_g} g` : goal && key === 'fat_g' ? ` / ${goal.fat_target_g} g` : ''}</Text></View>)}</View>
       <Button title={goal ? 'Edit TDEE & nutrition goals' : 'Set calorie & macro goals'} secondary onPress={() => router.push('/food/tdee')} />
+      <Button title="Estimate meal from a photo" secondary onPress={() => addPhoto('snack')} />
+      <Button title="Manage photo estimate plan" secondary onPress={() => router.push({ pathname: '/food/premium' as never })} />
     </Card>
 
     {loading ? <EmptyState title="Loading diary" body="Preparing your offline food catalog and entries." /> : meals.map((meal) => {

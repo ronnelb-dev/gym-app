@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Link, useFocusEffect } from 'expo-router';
+import { Link, useFocusEffect, type Href } from 'expo-router';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
 import { Card, Heading, Label, Screen } from '@/components/AppUI';
@@ -33,6 +33,7 @@ export default function ProfileScreen() {
       <Text style={styles.caption}>A routine rest override takes priority over an exercise override, then this profile default is used.</Text>
     </Card>
     <Link href="/settings/backup" asChild><Pressable style={styles.backupLink}><View style={{ flex: 1, gap: 3 }}><Text style={styles.title}>Backup & restore</Text><Text style={styles.caption}>Export your local data or restore a backup file.</Text></View><Text style={styles.arrow}>›</Text></Pressable></Link>
+    <Link href={'/music' as Href} asChild><Pressable style={styles.backupLink}><View style={{ flex: 1, gap: 3 }}><Text style={styles.title}>Music player</Text><Text style={styles.caption}>Import audio, build playlists, and play offline.</Text></View><Text style={styles.arrow}>›</Text></Pressable></Link>
     <Link href="/settings/account" asChild><Pressable style={styles.backupLink}><View style={{ flex: 1, gap: 3 }}><Text style={styles.title}>Account & sync</Text><Text style={styles.caption}>Keep guest mode or sync your local data across devices.</Text></View><Text style={styles.arrow}>›</Text></Pressable></Link>
     <Card><Label>ABOUT KINETREK</Label><Text style={styles.title}>Offline-first training</Text><Text style={styles.caption}>Your workouts and exercise guide stay on this device. Optional cloud sync is available when this build is configured.</Text><Text style={styles.license}>Exercise image attribution: Bryl Lim and Everkinetic · CC BY-SA 4.0</Text></Card>
   </Screen>;

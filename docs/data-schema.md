@@ -24,7 +24,7 @@ One local nutrition profile per installation until an account is linked. Workout
 | `age_years` | INTEGER NULL | User-entered age for TDEE; avoid collecting full birth date for this feature. |
 | `formula_factor` | TEXT NULL | `male`, `female`, or null; user-selected calculator factor, not a gender identity field. |
 | `height_cm` | REAL NULL | Current height. |
-| `weight_kg` | REAL NULL | Current weight for TDEE; no weigh-in history in this slice. |
+| `weight_kg` | REAL NULL | Latest weight used for TDEE; historical measurements live in `body_weight_entries`. |
 | `activity_level` | TEXT NULL | Enum: sedentary, light, moderate, high, very_high. |
 | `weight_unit` | TEXT | `kg` or `lb`; default `kg`. |
 | `height_unit` | TEXT | `cm` or `ft_in`; default `cm`. |
@@ -99,7 +99,7 @@ Device-local singleton: `id`, `session_id`, `set_entry_id`, `status` (`running`,
 
 `food_log_id` FK, `nutrient_key`, `amount_scaled` INTEGER, `unit`; composite PK (`food_log_id`, `nutrient_key`). Snapshot totals for the logged grams. Same-food edits rescale the existing snapshot so catalog edits do not rewrite history.
 
-#### `weight_entries`
+#### `body_weight_entries`
 
 `id` PK, `owner_id`, `weight_kg`, `measured_at`, `notes` nullable, timestamps, `deleted_at`.
 
@@ -109,25 +109,29 @@ Device-local singleton: `id`, `session_id`, `set_entry_id`, `status` (`running`,
 
 ### Audio
 
-#### `audio_tracks`
+#### `music_tracks`
 
-Device-local only: `id`, `local_file_uri`, `title`, `artist`, `album`, `duration_ms`, `artwork_uri`, `is_favorite`, `last_seen_at`. Do not upload file bytes or device-specific URIs.
+Account-owned portable metadata: composite primary key (`owner_id`, `id`), where `id` is the exact file content key `sha256:<hex>`, plus `title`, `artist`, `album`, `duration_ms`, `is_favorite`, timestamps, and `deleted_at`. A legacy track whose file cannot be hashed remains local and is excluded from account sync until it is imported again. Metadata edits and favorites sync for signed-in accounts.
 
-#### `playlists` and `playlist_tracks`
+#### `music_playlists` and `music_playlist_tracks`
 
-`playlists`: `id`, `name`, timestamps. `playlist_tracks`: `playlist_id`, `track_id`, `position`; composite PK. Playlist definitions may be synced only when tracks can be matched locally; unresolved tracks appear as unavailable and can be relinked.
+`music_playlists`: `id`, `owner_id`, `name`, timestamps, and `deleted_at`. `music_playlist_tracks`: stable row `id` (`playlist_id:track_id`), `owner_id`, `playlist_id`, `track_id` (the content hash), `position`, timestamps, and `deleted_at`. Playlist names, ordering, and track references sync for signed-in accounts. If another device has not imported the exact same file bytes, the track remains visible as unavailable; re-importing the same bytes matches automatically. A user can manually relink a different local copy. Guest music remains local.
+
+#### `music_local_files`
+
+Device-local only: `track_id` (content hash) and `local_file_uri`. Never upload audio bytes, local paths, or playback state. Imported media stays in app-managed storage. Metadata tag extraction supports MP3, M4A, FLAC, and WAV where tags are present; title and artist remain editable.
 
 ### Future AI and sync metadata
 
-#### `photo_estimates` (later phase)
+#### `photo_estimates` (server-owned, paid feature)
 
-`id`, `owner_id`, `food_log_id` nullable, `status`, `provider`, `model_version`, `estimated_at`, `reviewed_at`, `credit_cost`, `confidence_json`, `raw_image_retained` (always false). Do not store a raw image path or binary. Enforce entitlement and credit balance server-side.
+`id`, `owner_id`, `idempotency_key` unique, `status` (`processing`, `ready`, `saved`, `discarded`, `expired`, `failed`), `provider`, `model_version`, `result_payload` nullable, `estimated_at`, `reviewed_at`, `expires_at` (24 hours), `credit_cost`, `confidence_json`, `raw_image_retained` (always false), timestamps. The payload is cleared on save, discard, or expiry. Never store a raw image path or binary. RLS has no client policies; only the authenticated Edge Function service role accesses these rows.
 
-#### `subscription_entitlements` (later phase, server-owned)
+#### `subscription_entitlements` (server-owned)
 
 `owner_id`, `product_id`, `status`, `store` (`app_store`, `play_store`), `current_period_start`, `current_period_end`, `store_transaction_reference`, `last_verified_at`, `updated_at`. Backend/store verification is authoritative; the mobile client may cache entitlement for presentation but cannot grant itself access.
 
-#### `ai_credit_ledger` (later phase, server-owned)
+#### `ai_credit_ledger` (server-owned)
 
 `id` PK, `owner_id`, `idempotency_key` unique, `estimate_id` nullable, `credit_delta`, `reason` (`monthly_grant`, `estimate_success`, `refund`, `adjustment`), `period_start`, `period_end`, `created_at`. Derive balance from ledger or maintain a transactionally updated balance; never trust a client-supplied remaining-credit count.
 
@@ -141,7 +145,7 @@ Device-local only: `id`, `local_file_uri`, `title`, `artist`, `album`, `duration
 
 ## Indexes and constraints
 
-- Index `workout_sessions(started_at)`, `workout_exercises(session_id, position)`, `set_entries(workout_exercise_id, set_index)`, `food_logs(local_date, consumed_at)`, `food_logs(food_id)`, `weight_entries(measured_at)`, and `routine_exercises(routine_id, position)`.
+- Index `workout_sessions(started_at)`, `workout_exercises(session_id, position)`, `set_entries(workout_exercise_id, set_index)`, `food_logs(local_date, consumed_at)`, `food_logs(food_id)`, `body_weight_entries(measured_at)`, and `routine_exercises(routine_id, position)`.
 - Unique source key for bundled catalog exercises; unique (`food_id`, `nutrient_key`) and (`food_log_id`, `nutrient_key`).
 - Validate positive duration/amounts; allow zero load for bodyweight-only sets, but never negative load, reps, grams, or energy.
 - Enable SQLite foreign keys. Use transactional migrations and seed versioning.
@@ -152,11 +156,12 @@ Device-local only: `id`, `local_file_uri`, `title`, `artist`, `album`, `duration
 - Enable row-level security on every user table. Policies restrict select/insert/update/delete to rows where `owner_id = auth.uid()`.
 - Bundled exercise and USDA food data are versioned public catalog data, not copied to user tables. Custom rows and logs are user-owned.
 - Sync via a local outbox and idempotent upserts. Use per-row `updated_at` and server `updated_at`; tombstones propagate deletions. For concurrently edited scalar records, newest `updated_at` wins; append-only workout sets and food log entries remain separate rows.
-- Media bytes, audio files, raw meal photos, and active timer state are excluded from cloud sync.
+- Exercise media bytes, audio files, raw meal photos, local file URIs, playback state, and active timer state are excluded from cloud sync. Portable music metadata, favorites, and playlists sync only for signed-in accounts; audio content is matched by exact SHA-256 file identity.
+- Meal photo estimates are not part of ordinary sync. The server keeps a reviewed-result payload for at most 24 hours for recovery, then clears it; saved food logs contain nutrient snapshots only. Monthly allowance and period boundaries come from RevenueCat webhooks. Unused units reset at the next period while this policy is reviewed against store rules; no credit packs are sold.
 
 ## Local backup format
 
-- Export a versioned JSON envelope (`format: kinetrek-local-backup`, `version: 1`) containing routines, workout history, custom exercises and foods, nutrition profile, food diary snapshots, nutrition goals, favorite IDs for bundled foods, and the two workout-default settings.
+- Export a versioned JSON envelope (`format: kinetrek-local-backup`, `version: 2`) containing routines, workout history, custom exercises and foods, nutrition profile, body-weight entries, food diary snapshots, nutrition goals, favorite IDs for bundled foods, and workout defaults including weight display unit. Version 1 remains importable.
 - Omit `owner_id`, bundled exercise/USDA catalog rows and nutrients, catalog seed-version settings, active rest timer state, notification identifiers, credentials, and device file URIs.
-- Preserve record IDs, tombstones, timestamps, and nutrient snapshots so restored history remains stable and does not duplicate on repeated restore.
+- Preserve record IDs, tombstones, timestamps, and nutrient snapshots so restored history remains stable and does not duplicate on repeated restore. Music files, metadata, playlists, local URIs, and playback state remain outside portable backups.
 - Parse and validate the full file before prompting for replacement. Apply replacement in one SQLite transaction; rollback on any schema or foreign-key error.

@@ -1,0 +1,5 @@
+[functions.ai-meal-estimates]
+verify_jwt = true
+
+[functions.revenuecat-webhook]
+verify_jwt = false

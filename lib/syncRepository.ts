@@ -22,6 +22,10 @@ const configs: Record<SyncEntityType, TableConfig> = {
   routines: { table: 'routines', columns: ['id', 'owner_id', 'name', 'rest_override_seconds', 'created_at', 'updated_at', 'notes', 'archived_at', 'deleted_at'] },
   exercises: { table: 'exercises', columns: ['id', 'owner_id', 'source_key', 'name', 'description', 'primary_muscles_json', 'secondary_muscles_json', 'equipment_json', 'movement_category', 'rest_seconds_override', 'attribution', 'license_id', 'is_custom', 'created_at', 'updated_at', 'deleted_at'] },
   nutrition_profile: { table: 'nutrition_profile', columns: ['id', 'owner_id', 'age_years', 'formula_factor', 'height_cm', 'weight_kg', 'activity_level', 'weight_unit', 'height_unit', 'created_at', 'updated_at'] },
+  body_weight_entries: { table: 'body_weight_entries', columns: ['id', 'owner_id', 'weight_kg', 'measured_at', 'notes', 'created_at', 'updated_at', 'deleted_at'] },
+  music_tracks: { table: 'music_tracks', columns: ['id', 'owner_id', 'title', 'artist', 'album', 'duration_ms', 'is_favorite', 'created_at', 'updated_at', 'deleted_at'] },
+  music_playlists: { table: 'music_playlists', columns: ['id', 'owner_id', 'name', 'created_at', 'updated_at', 'deleted_at'] },
+  music_playlist_tracks: { table: 'music_playlist_tracks', columns: ['id', 'owner_id', 'playlist_id', 'track_id', 'position', 'created_at', 'updated_at', 'deleted_at'] },
   foods: { table: 'foods', columns: ['id', 'owner_id', 'source', 'source_food_id', 'name', 'brand', 'serving_description', 'is_custom', 'is_favorite', 'created_at', 'updated_at', 'deleted_at'], relation: 'food_nutrients(*)' },
   workout_sessions: { table: 'workout_sessions', columns: ['id', 'owner_id', 'name', 'routine_id', 'status', 'started_at', 'ended_at', 'notes', 'updated_at', 'deleted_at'] },
   routine_exercises: { table: 'routine_exercises', columns: ['id', 'owner_id', 'routine_id', 'exercise_slug', 'exercise_name', 'position', 'exercise_id', 'target_sets', 'target_reps_min', 'target_reps_max', 'rest_override_seconds', 'notes', 'created_at', 'updated_at', 'deleted_at'] },
@@ -166,6 +170,10 @@ export function createLocalSyncPort(databaseProvider: DatabaseProvider = default
           await db.runAsync('UPDATE set_entries SET owner_id = NULL');
           await db.runAsync('UPDATE exercises SET owner_id = NULL');
           await db.runAsync('UPDATE nutrition_profile SET owner_id = NULL');
+          await db.runAsync('UPDATE body_weight_entries SET owner_id = NULL');
+          await db.runAsync('UPDATE music_tracks SET owner_id = NULL');
+          await db.runAsync('UPDATE music_playlists SET owner_id = NULL');
+          await db.runAsync('UPDATE music_playlist_tracks SET owner_id = NULL');
           await db.runAsync("UPDATE foods SET owner_id = NULL WHERE is_custom = 1 AND source = 'custom'");
           await db.runAsync('UPDATE food_logs SET owner_id = NULL');
           await db.runAsync('UPDATE nutrition_goals SET owner_id = NULL');
@@ -177,7 +185,7 @@ export function createLocalSyncPort(databaseProvider: DatabaseProvider = default
         }
         await db.runAsync("UPDATE app_settings SET value = ? WHERE key = 'sync_current_owner_id'", ownerId);
         await db.runAsync("UPDATE app_settings SET value = 'false' WHERE key = 'sync_remote_apply'");
-        for (const table of ['routines', 'routine_exercises', 'workout_sessions', 'workout_exercises', 'set_entries', 'exercises', 'nutrition_profile', 'food_logs', 'nutrition_goals']) {
+        for (const table of ['routines', 'routine_exercises', 'workout_sessions', 'workout_exercises', 'set_entries', 'exercises', 'nutrition_profile', 'body_weight_entries', 'music_tracks', 'music_playlists', 'music_playlist_tracks', 'food_logs', 'nutrition_goals']) {
           await db.runAsync(`UPDATE ${table} SET owner_id = ? WHERE owner_id IS NULL`, ownerId);
         }
         await db.runAsync("UPDATE foods SET owner_id = ? WHERE is_custom = 1 AND source = 'custom' AND owner_id IS NULL", ownerId);
@@ -221,7 +229,7 @@ export function createRemoteSyncPort(supabaseProvider: SupabaseProvider = defaul
       if (!rows.length) return;
       const client = await supabaseProvider();
       const table = configs[entityType].remoteTable ?? entityType;
-      const primaryConflict = entityType === 'user_settings' ? 'owner_id,key' : entityType === 'catalog_food_favorites' ? 'owner_id,food_id' : 'id';
+      const primaryConflict = entityType === 'user_settings' ? 'owner_id,key' : entityType === 'catalog_food_favorites' ? 'owner_id,food_id' : ['music_tracks', 'music_playlists', 'music_playlist_tracks'].includes(entityType) ? 'owner_id,id' : 'id';
       const { error } = await client.from(table).upsert(rows.map((row) => toRemoteRow(entityType, row)), { onConflict: primaryConflict });
       if (error) throw error;
 
@@ -280,6 +288,7 @@ async function upsertLocalRow(db: SQLiteDatabase, entityType: SyncEntityType, so
     const value = String(source.value);
     if (key === 'default_rest_seconds' && (!/^\d+$/.test(value) || Number(value) < 15 || Number(value) > 900)) return;
     if (key === 'auto_start_rest' && value !== 'true' && value !== 'false') return;
+    if (key === 'weight_display_unit' && value !== 'kg' && value !== 'lb') return;
     await db.runAsync('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
     return;
   }
@@ -290,6 +299,14 @@ async function upsertLocalRow(db: SQLiteDatabase, entityType: SyncEntityType, so
   }
   const config = configs[entityType];
   const row = normalizeLocalRow(entityType, { ...source, owner_id: ownerId });
+  // Food logs retain a name/nutrient snapshot, so they remain useful even when
+  // the referenced catalog food is not present on this device (for example,
+  // an offline USDA catalog entry that is not part of the synced account data).
+  // Preserve the log and its nutrients while allowing the optional FK to be null.
+  if (entityType === 'food_logs' && row.food_id) {
+    const food = await db.getFirstAsync<{ id: string }>('SELECT id FROM foods WHERE id = ?', String(row.food_id));
+    if (!food) row.food_id = null;
+  }
   const columns = config.columns.filter((column) => row[column] !== undefined);
   const values = columns.map((column) => row[column] as string | number | null);
   const updates = columns.filter((column) => column !== 'id').map((column) => `${column} = excluded.${column}`).join(', ');
@@ -307,7 +324,7 @@ async function upsertLocalRow(db: SQLiteDatabase, entityType: SyncEntityType, so
 
 function normalizeLocalRow(type: SyncEntityType, row: Record<string, unknown>) {
   const normalized = { ...row };
-  if (['exercises', 'foods'].includes(type)) {
+  if (['exercises', 'foods', 'music_tracks'].includes(type)) {
     normalized.is_custom = normalized.is_custom === true ? 1 : normalized.is_custom === false ? 0 : normalized.is_custom;
     normalized.is_favorite = normalized.is_favorite === true ? 1 : normalized.is_favorite === false ? 0 : normalized.is_favorite;
   }
@@ -330,7 +347,7 @@ function toRemoteRow(type: SyncEntityType, source: SyncRow) {
   delete row.id;
   row.id = source.id;
   if (type === 'exercises' || type === 'foods') row.is_custom = Boolean(row.is_custom);
-  if (type === 'foods') row.is_favorite = Boolean(row.is_favorite);
+  if (type === 'foods' || type === 'music_tracks') row.is_favorite = Boolean(row.is_favorite);
   if (type === 'set_entries') row.is_completed = Boolean(row.is_completed);
   delete row._nutrients;
   return row;

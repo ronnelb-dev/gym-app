@@ -9,7 +9,7 @@ The app is usable without an account, so users need a way to move their personal
 
 ## Decision
 
-Use a versioned JSON envelope for local export and restore. Export user-created exercises and foods, routines, workouts, nutrition profile and goals, diary entries with nutrient snapshots, favorite IDs for bundled foods, and approved workout preferences. Do not export bundled catalog rows/nutrients, ownership credentials, timer state, notification IDs, or catalog seed metadata. Validate the full payload before asking the user to replace local records, then apply restore in a single SQLite transaction.
+Use a versioned JSON envelope for local export and restore. Version 2 exports user-created exercises and foods, routines, workouts, nutrition profile and goals, body-weight check-ins, diary entries with nutrient snapshots, favorite IDs for bundled foods, and approved workout preferences. Do not export bundled catalog rows/nutrients, ownership credentials, timer state, notification IDs, catalog seed metadata, or music files/metadata/playlists. Validate the full payload before asking the user to replace local records, then apply restore in a single SQLite transaction. Accept the prior v1 envelope as a legacy import with an empty body-weight section.
 
 ## Consequences
 

@@ -8,9 +8,10 @@ import { RestTimerPanel } from '@/components/RestTimerPanel';
 import { theme } from '@/constants/theme';
 import { getSettings } from '@/lib/settings';
 import { resolveRestSeconds, type SetType } from '@/lib/workoutRules';
-import { completeSet, finishWorkout, getActiveWorkout, getWorkoutExercises, removeExerciseFromWorkout, setWorkoutExerciseRestOverride, type WorkoutExercise, type WorkoutSession } from '@/lib/workouts';
+import { completeSet, deleteWorkout, finishWorkout, getActiveWorkout, getWorkoutExercises, getWorkoutSession, removeExerciseFromWorkout, renameWorkout, repeatWorkout, saveWorkoutAsRoutine, setWorkoutExerciseRestOverride, type WorkoutExercise, type WorkoutSession } from '@/lib/workouts';
 import { clearRestTimerForWorkout, startRestTimer } from '@/lib/restTimer';
 import { getCatalogExercise } from '@/lib/exercises';
+import { fromKilograms, getWeightUnit, toKilograms, type WeightUnit } from '@/lib/bodyWeight';
 
 type Draft = { reps: string; load: string; rpe: string; setType: SetType; notes: string };
 const types: { value: SetType; label: string }[] = [{ value: 'warmup', label: 'Warm-up' }, { value: 'working', label: 'Working' }, { value: 'drop', label: 'Drop' }, { value: 'other', label: 'Other' }];
@@ -23,18 +24,28 @@ export default function WorkoutScreen() {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [restOptionsFor, setRestOptionsFor] = useState('');
   const [customRest, setCustomRest] = useState('');
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const [weightUnit, setWeightUnit] = useState<WeightUnit>('kg');
   const load = useCallback(async () => {
     if (!id) return;
-    const [active, rows] = await Promise.all([getActiveWorkout(), getWorkoutExercises(id)]);
-    setSession(active?.id === id ? active : { id, name: 'Workout', status: 'completed', started_at: '', ended_at: null, exercise_count: rows.length, set_count: 0 });
+    const [active, rows, stored, unit] = await Promise.all([getActiveWorkout(), getWorkoutExercises(id), getWorkoutSession(id), getWeightUnit()]);
+    if (unit !== weightUnit) {
+      setDrafts((previous) => Object.fromEntries(Object.entries(previous).map(([exerciseId, draft]) => {
+        const value = Number(draft.load);
+        return [exerciseId, { ...draft, load: Number.isFinite(value) ? String(Number(fromKilograms(toKilograms(value, weightUnit), unit).toFixed(1))) : draft.load }];
+      })));
+    }
+    setSession(active?.id === id ? active : stored);
     setExercises(rows);
-  }, [id]);
+    setWeightUnit(unit);
+  }, [id, weightUnit]);
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
   function draftFor(exercise: WorkoutExercise): Draft {
     return drafts[exercise.id] ?? {
       reps: String(exercise.last_set?.reps ?? exercise.target_reps_min ?? 10),
-      load: String(exercise.last_set?.load_kg ?? 0),
+      load: String(exercise.last_set?.load_kg == null ? 0 : Number(fromKilograms(exercise.last_set.load_kg, weightUnit).toFixed(1))),
       rpe: exercise.last_set?.rpe == null ? '' : String(exercise.last_set.rpe),
       setType: 'working', notes: '',
     };
@@ -44,7 +55,8 @@ export default function WorkoutScreen() {
     try {
       setBusyId(exercise.id);
       const draft = draftFor(exercise);
-      await completeSet({ workoutExerciseId: exercise.id, reps: draft.reps, loadKg: draft.load, rpe: draft.rpe, setType: draft.setType, notes: draft.notes });
+      const loadKg = Number(draft.load);
+      await completeSet({ workoutExerciseId: exercise.id, reps: draft.reps, loadKg: String(toKilograms(loadKg, weightUnit)), rpe: draft.rpe, setType: draft.setType, notes: draft.notes });
       const settings = await getSettings();
       if (settings.autoStartRest && session?.status === 'active') {
         const restSeconds = resolveRestSeconds({ routineOverrideSeconds: exercise.routine_rest_override_seconds, exerciseOverrideSeconds: exercise.rest_override_seconds, profileDefaultSeconds: settings.defaultRestSeconds });
@@ -69,9 +81,34 @@ export default function WorkoutScreen() {
   }
   async function setRest(exercise: WorkoutExercise, seconds: number | null) { await setWorkoutExerciseRestOverride(exercise.id, seconds); setRestOptionsFor(''); await load(); }
 
+  async function repeat() {
+    try { const nextId = await repeatWorkout(id); router.replace({ pathname: '/workout/[id]', params: { id: nextId } }); }
+    catch (e) { Alert.alert('Could not repeat workout', e instanceof Error ? e.message : 'Try again.'); }
+  }
+  async function saveRoutine() {
+    try { const routineId = await saveWorkoutAsRoutine(id); Alert.alert('Routine saved', 'This workout is now available as a routine.', [{ text: 'OK', onPress: () => router.push({ pathname: '/routine/new', params: { id: routineId } }) }]); }
+    catch (e) { Alert.alert('Could not save routine', e instanceof Error ? e.message : 'Try again.'); }
+  }
+  async function removeWorkout() {
+    Alert.alert('Delete workout?', 'This removes the completed workout and its sets from your history.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => { void deleteWorkout(id).then(() => router.replace('/(tabs)/progress')).catch((e: unknown) => Alert.alert('Could not delete workout', e instanceof Error ? e.message : 'Try again.')); } },
+    ]);
+  }
+  async function saveName() {
+    try { await renameWorkout(id, nameDraft); setEditingName(false); await load(); }
+    catch (e) { Alert.alert('Could not update workout', e instanceof Error ? e.message : 'Try again.'); }
+  }
+
   if (!session) return <Screen><Heading title="Loading workout…" /></Screen>;
   return <Screen>
     <Heading eyebrow={session.status === 'active' ? 'SESSION IN PROGRESS' : 'SESSION DETAILS'} title={session.name} subtitle={`${exercises.length} exercises · ${exercises.reduce((n, e) => n + e.sets.length, 0)} sets recorded`} />
+    {session.status === 'completed' ? <Card style={{ gap: 10 }}>
+      {editingName ? <><TextInput accessibilityLabel="Workout name" value={nameDraft} onChangeText={setNameDraft} style={styles.input} /><Button title="Save name" onPress={() => void saveName()} /><Button title="Cancel" secondary onPress={() => setEditingName(false)} /></> : <Button title="Edit workout name" secondary onPress={() => { setNameDraft(session.name); setEditingName(true); }} />}
+      <Button title="Repeat workout" onPress={() => void repeat()} />
+      <Button title="Save as routine" secondary onPress={() => void saveRoutine()} />
+      <Button title="Delete workout" secondary onPress={() => void removeWorkout()} />
+    </Card> : null}
     {session.status === 'active' ? <RestTimerPanel sessionId={id} /> : null}
     {exercises.length ? exercises.map((exercise) => {
       const catalog = getCatalogExercise(exercise.exercise_slug);
@@ -82,7 +119,7 @@ export default function WorkoutScreen() {
           <View style={{ flex: 1 }}><Text style={styles.exerciseName}>{exercise.exercise_name_snapshot}</Text><Text style={styles.muted}>{catalog?.primaryMuscle ?? exercise.primary_muscle ?? 'Custom movement'} · Tap for form guide</Text></View>
           <Text style={styles.count}>{exercise.sets.length}{exercise.target_sets ? `/${exercise.target_sets}` : ''} sets</Text>
         </Pressable>
-        {exercise.sets.length ? <View style={styles.setTable}><Label>SET</Label><Label>TYPE</Label><Label>REPS</Label><Label>KG</Label><Label>RPE</Label>{exercise.sets.map((set) => <View key={set.id} style={styles.setRow}><Text style={styles.cell}>{set.set_index}</Text><Text style={styles.cell}>{set.set_type}</Text><Text style={styles.cell}>{set.reps ?? '—'}</Text><Text style={styles.cell}>{set.load_kg ?? '—'}</Text><Text style={styles.cell}>{set.rpe ?? '—'}</Text></View>)}</View> : <Text style={styles.muted}>No sets logged yet.</Text>}
+        {exercise.sets.length ? <View style={styles.setTable}><Label>SET</Label><Label>TYPE</Label><Label>REPS</Label><Label>{weightUnit.toUpperCase()}</Label><Label>RPE</Label>{exercise.sets.map((set) => <View key={set.id} style={styles.setRow}><Text style={styles.cell}>{set.set_index}</Text><Text style={styles.cell}>{set.set_type}</Text><Text style={styles.cell}>{set.reps ?? '—'}</Text><Text style={styles.cell}>{set.load_kg == null ? '—' : fromKilograms(set.load_kg, weightUnit).toFixed(1)}</Text><Text style={styles.cell}>{set.rpe ?? '—'}</Text></View>)}</View> : <Text style={styles.muted}>No sets logged yet.</Text>}
         {session.status === 'active' ? <>
           {exercise.routine_rest_override_seconds !== null ? <View style={styles.restChoice}><Text style={styles.muted}>Rest after set</Text><Text style={styles.restChoiceValue}>{exercise.routine_rest_override_seconds}s routine</Text></View> : <Pressable onPress={() => setRestOptionsFor(restOptionsFor === exercise.id ? '' : exercise.id)} style={styles.restChoice}><Text style={styles.muted}>Rest after set</Text><Text style={styles.restChoiceValue}>{exercise.rest_override_seconds ? `${exercise.rest_override_seconds}s exercise` : 'Use profile default'} ⌄</Text></Pressable>}
           {restOptionsFor === exercise.id && exercise.routine_rest_override_seconds === null ? <View style={styles.restPicker}>
@@ -91,7 +128,7 @@ export default function WorkoutScreen() {
           </View> : null}
           <View style={styles.inputRow}>
             <View style={styles.inputBlock}><Text style={styles.inputLabel}>REPS</Text><TextInput keyboardType="number-pad" value={draft.reps} onChangeText={(reps) => patchDraft(exercise, { reps })} selectTextOnFocus style={styles.input} /></View>
-            <View style={styles.inputBlock}><Text style={styles.inputLabel}>LOAD · KG</Text><TextInput keyboardType="decimal-pad" value={draft.load} onChangeText={(load) => patchDraft(exercise, { load })} selectTextOnFocus style={styles.input} /></View>
+            <View style={styles.inputBlock}><Text style={styles.inputLabel}>LOAD · {weightUnit.toUpperCase()}</Text><TextInput keyboardType="decimal-pad" value={draft.load} onChangeText={(load) => patchDraft(exercise, { load })} selectTextOnFocus style={styles.input} /></View>
             <View style={styles.inputBlock}><Text style={styles.inputLabel}>RPE</Text><TextInput keyboardType="decimal-pad" value={draft.rpe} onChangeText={(rpe) => patchDraft(exercise, { rpe })} placeholder="—" placeholderTextColor={theme.muted} selectTextOnFocus style={styles.input} /></View>
           </View>
           <View style={styles.typeRow}>{types.map((type) => <Pressable key={type.value} onPress={() => patchDraft(exercise, { setType: type.value })} style={[styles.typeChip, draft.setType === type.value && styles.typeSelected]}><Text style={[styles.typeText, draft.setType === type.value && styles.typeTextSelected]}>{type.label}</Text></Pressable>)}</View>

@@ -12,6 +12,7 @@ import { configureNotificationChannels } from '@/lib/restTimer';
 import { theme } from '@/constants/theme';
 import { getCurrentAccountState, subscribeToAccountState } from '@/lib/account';
 import { syncCurrentDevice } from '@/lib/accountSync';
+import { MusicProvider } from '../../components/MusicPlayer';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -96,6 +97,7 @@ export default function RootLayout() {
 
 function RootLayoutNav() {
   return (
+    <MusicProvider>
     <ThemeProvider value={DarkTheme}>
       <Stack>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -109,8 +111,12 @@ function RootLayoutNav() {
         <Stack.Screen name="food/log" options={{ title: 'Food entry', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
         <Stack.Screen name="food/custom" options={{ title: 'Custom food', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
         <Stack.Screen name="food/tdee" options={{ title: 'TDEE & goals', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
+        <Stack.Screen name="food/photo" options={{ title: 'Meal photo estimate', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
+        <Stack.Screen name="food/premium" options={{ title: 'Kinetrek Plus', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
         <Stack.Screen name="settings/account" options={{ title: 'Account & sync', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
+        <Stack.Screen name="music" options={{ title: 'Music', headerTintColor: theme.text, headerStyle: { backgroundColor: theme.background }, contentStyle: { backgroundColor: theme.background } }} />
       </Stack>
     </ThemeProvider>
+    </MusicProvider>
   );
 }

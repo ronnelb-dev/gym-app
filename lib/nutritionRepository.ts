@@ -276,6 +276,44 @@ export type FoodLogInput = {
   notes?: string;
 };
 
+export type ReviewedFoodLogInput = {
+  id?: string;
+  foodId?: string | null;
+  name: string;
+  brand?: string | null;
+  grams: number;
+  nutrients: NutrientValue[];
+  mealType: FoodLog['meal_type'];
+  consumedAt: string;
+  localDate: string;
+  notes?: string;
+};
+
+/** Saves a reviewed estimate without requiring a catalog food row. Nutrients are snapshots. */
+export async function saveReviewedFoodLog(db: NutritionDatabase, input: ReviewedFoodLogInput): Promise<string> {
+  const name = input.name.trim();
+  if (!name) throw new Error('Enter a food name.');
+  if (!Number.isFinite(input.grams) || input.grams <= 0) throw new Error('Food amount must be greater than zero grams.');
+  if (!isValidLocalDateKey(input.localDate)) throw new Error('Enter a valid diary date.');
+  if (Number.isNaN(new Date(input.consumedAt).getTime())) throw new Error('Enter a valid food time.');
+  if (!input.nutrients.length) throw new Error('The reviewed food needs at least one nutrient value.');
+  if (input.nutrients.some((nutrient) => !Number.isFinite(nutrient.amount) || nutrient.amount < 0)) throw new Error('Nutrient values cannot be negative.');
+  const id = input.id ?? createLocalId();
+  const timestamp = nowIso();
+  const scaled = scaleNutrientsToFixed(input.nutrients, input.grams);
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(`INSERT INTO food_logs (id, food_id, food_name_snapshot, brand_snapshot, consumed_grams, meal_type, consumed_at, local_date, notes, source_kind, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'photo_estimate', ?, ?)
+      ON CONFLICT(id) DO UPDATE SET food_id = excluded.food_id, food_name_snapshot = excluded.food_name_snapshot,
+      brand_snapshot = excluded.brand_snapshot, consumed_grams = excluded.consumed_grams, meal_type = excluded.meal_type,
+      consumed_at = excluded.consumed_at, local_date = excluded.local_date, notes = excluded.notes, source_kind = 'photo_estimate', updated_at = excluded.updated_at, deleted_at = NULL`,
+    id, input.foodId ?? null, name, input.brand?.trim() || null, input.grams, input.mealType, input.consumedAt, input.localDate, input.notes?.trim() || null, timestamp, timestamp);
+    await db.runAsync('DELETE FROM food_log_nutrients WHERE food_log_id = ?', id);
+    for (const nutrient of scaled) await db.runAsync('INSERT INTO food_log_nutrients (food_log_id, nutrient_key, amount_scaled, unit) VALUES (?, ?, ?, ?)', id, nutrient.key, nutrient.amountScaled, nutrient.unit);
+  });
+  return id;
+}
+
 export async function saveFoodLog(db: NutritionDatabase, input: FoodLogInput): Promise<string> {
   if (!Number.isFinite(input.grams) || input.grams <= 0) throw new Error('Food amount must be greater than zero grams.');
   if (!isValidLocalDateKey(input.localDate)) throw new Error('Enter a valid diary date.');
