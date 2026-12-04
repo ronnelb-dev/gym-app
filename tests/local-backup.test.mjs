@@ -80,7 +80,7 @@ test('local backup excludes bundled catalog and restores user data without dupli
     assert.equal(parsed.data.foods.length, 1);
     assert.equal(parsed.data.food_nutrients.length, 1);
     assert.deepEqual(parsed.catalogFoodFavoriteIds, ['usda-1']);
-    assert.deepEqual(parsed.data.app_settings.map(({ key }) => key).sort(), ['auto_start_rest', 'default_rest_seconds']);
+    assert.deepEqual(parsed.data.app_settings.map(({ key }) => key).sort(), ['auto_start_rest', 'default_rest_seconds', 'weight_display_unit']);
     assert.equal(JSON.stringify(parsed).includes('builtin-exercise'), false);
     assert.equal(JSON.stringify(parsed.data).includes('usda-1'), false);
     assert.equal(JSON.stringify(parsed).includes('seed-version'), false);
@@ -102,6 +102,21 @@ test('local backup excludes bundled catalog and restores user data without dupli
   } finally {
     source.native.close();
     destination.native.close();
+  }
+});
+
+test('version 1 backup imports with an empty body-weight section', async () => {
+  const db = await migratedDatabase();
+  try {
+    const current = await createLocalBackup(db);
+    const version1 = structuredClone(current);
+    version1.version = 1;
+    delete version1.data.body_weight_entries;
+    const parsed = parseLocalBackup(version1);
+    assert.equal(parsed.version, 2);
+    assert.deepEqual(parsed.data.body_weight_entries, []);
+  } finally {
+    db.native.close();
   }
 });
 

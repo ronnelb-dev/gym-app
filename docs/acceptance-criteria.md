@@ -56,13 +56,15 @@ These scenarios define what implementation and QA must verify. They are not a cl
 - RLS tests confirm one account cannot read/write another account's data.
 - Export produces a readable backup. Account deletion removes remote records and follows the user's local-data choice.
 
-## Future paid photo estimates
+## Paid photo estimates
 
 - Free user cannot submit an estimate and receives a clear premium explanation; manual nutrition still works.
 - Paid user with credits can request a photo estimate; result is editable and is not logged until confirmation.
 - Failed, invalid, or duplicate requests do not incorrectly consume credits.
 - Credit limit, renewal boundary, restore purchase, expired entitlement, and offline behavior are verified.
 - Raw image bytes are absent from app database, backend storage, analytics, and logs after the request completes.
+- A successful request uses exactly one credit even when the user later discards it; provider failures, malformed/oversized photos, and idempotent duplicates do not charge.
+- Unreviewed server results expire after 24 hours and are cleared on save or discard.
 
 ## Accessibility and quality
 

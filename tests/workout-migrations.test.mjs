@@ -62,14 +62,14 @@ test('migration preserves workout history and adds nutrition storage', async () 
       WHERE se.id = 'set-1'
     `).get();
 
-    assert.equal(db.native.prepare('PRAGMA user_version').get().user_version, 6);
+    assert.equal(db.native.prepare('PRAGMA user_version').get().user_version, 8);
     assert.deepEqual({ ...row }, {
       routine_name: 'Push day', target_sets: null, session_name: 'Push day',
       exercise_name_snapshot: 'Bench press', reps: 8, load_kg: 40, rpe: 8,
       set_type: 'working', is_completed: 1, notes: null,
     });
     const nutritionTables = db.native.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((table) => table.name);
-    for (const table of ['nutrition_profile', 'foods', 'food_nutrients', 'food_logs', 'food_log_nutrients', 'nutrition_goals']) {
+    for (const table of ['nutrition_profile', 'foods', 'food_nutrients', 'food_logs', 'food_log_nutrients', 'nutrition_goals', 'music_tracks', 'music_playlists', 'music_playlist_tracks', 'music_local_files']) {
       assert.ok(nutritionTables.includes(table), `${table} exists after migration`);
     }
     db.native.prepare(`INSERT INTO foods (id, source, name, is_custom, created_at, updated_at)
@@ -150,6 +150,24 @@ test('sync migration captures local edits, deletions, ownership, and suppresses 
     const before = db.native.prepare('SELECT COUNT(*) AS count FROM sync_queue').get().count;
     db.native.prepare("UPDATE routines SET notes = 'remote change' WHERE id = 'routine-1'").run();
     assert.equal(db.native.prepare('SELECT COUNT(*) AS count FROM sync_queue').get().count, before);
+    db.native.prepare("UPDATE app_settings SET value = 'false' WHERE key = 'sync_remote_apply'").run();
+
+    db.native.prepare("UPDATE app_settings SET value = '' WHERE key = 'sync_current_owner_id'").run();
+    db.native.prepare(`INSERT INTO music_tracks (id, title, artist, created_at, updated_at)
+      VALUES ('sha256:${'b'.repeat(64)}', 'Guest track', 'Artist', '2026-01-01', '2026-01-01')`).run();
+    assert.equal(db.native.prepare("SELECT COUNT(*) AS count FROM sync_queue WHERE entity_type = 'music_tracks'").get().count, 0);
+    db.native.prepare("UPDATE app_settings SET value = ? WHERE key = 'sync_current_owner_id'").run(ownerId);
+
+    db.native.prepare(`INSERT INTO music_tracks (id, title, artist, created_at, updated_at)
+      VALUES ('sha256:${'a'.repeat(64)}', 'Track', 'Artist', '2026-01-01', '2026-01-01')`).run();
+    db.native.prepare(`INSERT INTO music_playlists (id, name, created_at, updated_at)
+      VALUES ('playlist-1', 'Gym', '2026-01-01', '2026-01-01')`).run();
+    db.native.prepare(`INSERT INTO music_playlist_tracks (id, playlist_id, track_id, position, created_at, updated_at)
+      VALUES ('playlist-1:sha256:${'a'.repeat(64)}', 'playlist-1', 'sha256:${'a'.repeat(64)}', 0, '2026-01-01', '2026-01-01')`).run();
+    for (const entityType of ['music_tracks', 'music_playlists', 'music_playlist_tracks']) {
+      assert.equal(db.native.prepare('SELECT operation FROM sync_queue WHERE entity_type = ?').get(entityType).operation, 'upsert');
+    }
+    assert.equal(db.native.prepare("SELECT owner_id FROM music_playlist_tracks WHERE id LIKE 'playlist-1:%'").get().owner_id, ownerId);
   } finally {
     db.native.close();
   }

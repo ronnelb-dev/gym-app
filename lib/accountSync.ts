@@ -71,6 +71,13 @@ export async function getLocalSyncStatus() {
   };
 }
 
+export async function syncLinkedAccountData() {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ value: string }>("SELECT value FROM app_settings WHERE key = 'sync_linked_owner_id'");
+  if (!row?.value) return null;
+  return syncCurrentDevice(row.value);
+}
+
 export async function detachCurrentAccount() {
   if (activeSync) {
     try { await activeSync.promise; } catch { /* A failed sync should not prevent signing out. */ }
@@ -79,7 +86,7 @@ export async function detachCurrentAccount() {
   const db = await getDatabase();
   await db.withTransactionAsync(async () => {
     await db.runAsync("UPDATE app_settings SET value = 'true' WHERE key = 'sync_remote_apply'");
-    for (const table of ['routines', 'routine_exercises', 'workout_sessions', 'workout_exercises', 'set_entries', 'exercises', 'nutrition_profile', 'food_logs', 'nutrition_goals', 'food_nutrients', 'food_log_nutrients']) {
+    for (const table of ['routines', 'routine_exercises', 'workout_sessions', 'workout_exercises', 'set_entries', 'exercises', 'nutrition_profile', 'body_weight_entries', 'music_tracks', 'music_playlists', 'music_playlist_tracks', 'food_logs', 'nutrition_goals', 'food_nutrients', 'food_log_nutrients']) {
       await db.runAsync(`UPDATE ${table} SET owner_id = NULL`);
     }
     await db.runAsync("UPDATE foods SET owner_id = NULL WHERE is_custom = 1 AND source = 'custom'");

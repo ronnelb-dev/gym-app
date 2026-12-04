@@ -400,6 +400,114 @@ export async function getRecentWorkouts(): Promise<WorkoutSession[]> {
   `);
 }
 
+export async function getWorkoutHistory(): Promise<WorkoutSession[]> {
+  const db = await getDatabase();
+  return db.getAllAsync<WorkoutSession>(`
+    SELECT s.id, s.name, s.status, s.started_at, s.ended_at,
+      COUNT(DISTINCT e.id) AS exercise_count,
+      COUNT(DISTINCT set_entry.id) AS set_count
+    FROM workout_sessions s
+    LEFT JOIN workout_exercises e ON e.session_id = s.id AND e.deleted_at IS NULL
+    LEFT JOIN set_entries set_entry ON set_entry.workout_exercise_id = e.id AND set_entry.is_completed = 1 AND set_entry.deleted_at IS NULL
+    WHERE s.status = 'completed' AND s.deleted_at IS NULL
+    GROUP BY s.id ORDER BY s.started_at DESC
+  `);
+}
+
+export async function getWorkoutProgress() {
+  const db = await getDatabase();
+  const totals = await db.getFirstAsync<{ session_count: number; set_count: number; volume_kg: number; duration_seconds: number }>(`
+    SELECT COUNT(DISTINCT s.id) AS session_count,
+      COUNT(DISTINCT se.id) AS set_count,
+      COALESCE(SUM(CASE WHEN se.reps IS NOT NULL AND se.load_kg IS NOT NULL THEN se.reps * se.load_kg ELSE 0 END), 0) AS volume_kg,
+      COALESCE((SELECT SUM(MAX(0, (julianday(ended_at) - julianday(started_at)) * 86400)) FROM workout_sessions WHERE status = 'completed' AND deleted_at IS NULL AND ended_at IS NOT NULL), 0) AS duration_seconds
+    FROM workout_sessions s
+    LEFT JOIN workout_exercises we ON we.session_id = s.id AND we.deleted_at IS NULL
+    LEFT JOIN set_entries se ON se.workout_exercise_id = we.id AND se.is_completed = 1 AND se.deleted_at IS NULL
+    WHERE s.status = 'completed' AND s.deleted_at IS NULL
+  `);
+  const weekly = await db.getAllAsync<{ week_start: string; sessions: number; sets: number; volume_kg: number }>(`
+    SELECT date(s.started_at, 'weekday 0', '-6 days') AS week_start,
+      COUNT(DISTINCT s.id) AS sessions, COUNT(DISTINCT se.id) AS sets,
+      COALESCE(SUM(CASE WHEN se.reps IS NOT NULL AND se.load_kg IS NOT NULL THEN se.reps * se.load_kg ELSE 0 END), 0) AS volume_kg
+    FROM workout_sessions s
+    LEFT JOIN workout_exercises we ON we.session_id = s.id AND we.deleted_at IS NULL
+    LEFT JOIN set_entries se ON se.workout_exercise_id = we.id AND se.is_completed = 1 AND se.deleted_at IS NULL
+    WHERE s.status = 'completed' AND s.deleted_at IS NULL AND s.started_at >= datetime('now', '-7 months')
+    GROUP BY week_start ORDER BY week_start DESC LIMIT 8
+  `);
+  const bests = await db.getAllAsync<{ exercise_name: string; best_weight_kg: number; best_reps: number; best_volume_kg: number }>(`
+    SELECT we.exercise_name_snapshot AS exercise_name,
+      MAX(COALESCE(se.load_kg, 0)) AS best_weight_kg,
+      MAX(COALESCE(se.reps, 0)) AS best_reps,
+      MAX(COALESCE(se.load_kg, 0) * COALESCE(se.reps, 0)) AS best_volume_kg
+    FROM workout_exercises we JOIN workout_sessions s ON s.id = we.session_id
+    JOIN set_entries se ON se.workout_exercise_id = we.id
+    WHERE s.status = 'completed' AND s.deleted_at IS NULL AND we.deleted_at IS NULL AND se.deleted_at IS NULL AND se.is_completed = 1
+    GROUP BY COALESCE(we.exercise_id, we.exercise_slug) ORDER BY best_weight_kg DESC LIMIT 10
+  `);
+  return { totals: totals ?? { session_count: 0, set_count: 0, volume_kg: 0, duration_seconds: 0 }, weekly, bests };
+}
+
+export async function renameWorkout(sessionId: string, name: string) {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error('Workout name cannot be empty.');
+  const db = await getDatabase();
+  const result = await db.runAsync("UPDATE workout_sessions SET name = ?, updated_at = ? WHERE id = ? AND status = 'completed' AND deleted_at IS NULL", trimmed, new Date().toISOString(), sessionId);
+  if (!result.changes) throw new Error('Completed workout not found.');
+}
+
+export async function getWorkoutSession(sessionId: string) {
+  const db = await getDatabase();
+  return db.getFirstAsync<WorkoutSession>(`
+    SELECT s.id, s.name, s.status, s.started_at, s.ended_at,
+      COUNT(DISTINCT we.id) AS exercise_count, COUNT(DISTINCT se.id) AS set_count
+    FROM workout_sessions s
+    LEFT JOIN workout_exercises we ON we.session_id = s.id AND we.deleted_at IS NULL
+    LEFT JOIN set_entries se ON se.workout_exercise_id = we.id AND se.is_completed = 1 AND se.deleted_at IS NULL
+    WHERE s.id = ? AND s.deleted_at IS NULL GROUP BY s.id
+  `, sessionId);
+}
+
+export async function deleteWorkout(sessionId: string) {
+  const db = await getDatabase();
+  const result = await db.runAsync("DELETE FROM workout_sessions WHERE id = ? AND status = 'completed'", sessionId);
+  if (!result.changes) throw new Error('Completed workout not found.');
+}
+
+export async function repeatWorkout(sessionId: string) {
+  const db = await getDatabase();
+  const source = await db.getFirstAsync<{ name: string }>("SELECT name FROM workout_sessions WHERE id = ? AND status = 'completed' AND deleted_at IS NULL", sessionId);
+  if (!source) throw new Error('Completed workout not found.');
+  const exercises = await db.getAllAsync<{ exercise_id: string | null; exercise_slug: string; exercise_name_snapshot: string; rest_override_seconds: number | null; position: number; notes: string | null }>(
+    'SELECT exercise_id, exercise_slug, exercise_name_snapshot, rest_override_seconds, position, notes FROM workout_exercises WHERE session_id = ? AND deleted_at IS NULL ORDER BY position', sessionId,
+  );
+  const id = createLocalId(); const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync("INSERT INTO workout_sessions (id, name, status, started_at, updated_at) VALUES (?, ?, 'active', ?, ?)", id, source.name, now, now);
+    for (const exercise of exercises) await db.runAsync(`
+      INSERT INTO workout_exercises (id, session_id, exercise_id, exercise_slug, exercise_name_snapshot, rest_override_seconds, position, notes, created_at, started_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, createLocalId(), id, exercise.exercise_id, exercise.exercise_slug, exercise.exercise_name_snapshot, exercise.rest_override_seconds, exercise.position, exercise.notes, now, now, now);
+  });
+  return id;
+}
+
+export async function saveWorkoutAsRoutine(sessionId: string) {
+  const db = await getDatabase();
+  const session = await db.getFirstAsync<{ name: string }>("SELECT name FROM workout_sessions WHERE id = ? AND status = 'completed'", sessionId);
+  if (!session) throw new Error('Completed workout not found.');
+  const exercises = await db.getAllAsync<{ id: string | null; slug: string; name: string; targetSets: number | null; targetRepsMin: number | null; targetRepsMax: number | null; restOverrideSeconds: number | null; notes: string | null }>(`
+    SELECT we.exercise_id AS id, we.exercise_slug AS slug, we.exercise_name_snapshot AS name,
+      COUNT(se.id) AS targetSets, MIN(se.reps) AS targetRepsMin, MAX(se.reps) AS targetRepsMax,
+      we.rest_override_seconds AS restOverrideSeconds, we.notes
+    FROM workout_exercises we LEFT JOIN set_entries se ON se.workout_exercise_id = we.id AND se.is_completed = 1 AND se.deleted_at IS NULL
+    WHERE we.session_id = ? AND we.deleted_at IS NULL GROUP BY we.id ORDER BY we.position
+  `, sessionId);
+  if (!exercises.length) throw new Error('This workout has no exercises to save.');
+  return createRoutine(session.name, exercises.map((exercise) => ({ ...exercise, id: exercise.id ?? undefined, isCustom: !!exercise.id })));
+}
+
 export async function addExerciseToWorkout(sessionId: string, exercise: ExerciseInput) {
   const db = await getDatabase();
   const customRest = exercise.isCustom && exercise.id

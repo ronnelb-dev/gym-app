@@ -74,9 +74,9 @@ Bottom tabs: **Today**, **Train**, **Food**, **Progress**, and **Profile**. The 
 3. To restore, select a backup file. The app checks its format and version before asking to replace current local data.
 4. Confirm replacement. The app restores all records in one transaction and keeps bundled exercise/food catalogs on the device. A failed restore leaves existing data intact.
 
-### Future photo-estimate flow
+### Paid photo-estimate flow
 
-1. Paid user selects or captures a meal photo and sees credit cost before submission.
+1. Signed-in user opens the photo estimate action, sees the active plan, one-credit cost, privacy disclosure, and a manual-entry fallback.
 2. Backend verifies entitlement/credits and sends the image to the configured estimate provider.
 3. Return suggestions with uncertainty; let user edit food matches and grams.
-4. Save only after confirmation; discard the raw image and debit one credit per completed estimate (failed/invalid requests do not consume a credit).
+4. Save only after confirmation; the server clears the result and the device retains only nutrient snapshots. One credit is charged after a valid provider response; failed/invalid requests do not consume a credit.

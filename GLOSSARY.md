@@ -4,8 +4,11 @@
 - **Activity factor**: The multiplier applied to estimated basal metabolic rate to estimate total daily energy expenditure.
 - **Custom exercise**: A user-created exercise stored in the local exercise library, with its own name, movement details, and optional rest default.
 - **BMR**: Basal metabolic rate, the estimated energy used at rest.
+- **Body-weight check-in**: A dated body-weight measurement stored canonically in kilograms and displayed in the user's selected kg/lb unit.
 - **Local backup**: A versioned, portable copy of user-created data and records stored on the device; bundled catalogs and transient timer state are excluded.
 - **Food log**: A dated record of a food and the consumed amount, including a nutrient snapshot for historical accuracy.
+- **Meal photo estimate**: A paid, server-processed estimate of visible foods, grams, and nutrients from one user-selected photo. It is reviewable and is not a food log until the user saves it.
+- **AI estimate credit**: One allowance unit consumed only after a provider returns a valid meal estimate. Failed, invalid, or duplicate requests do not consume a unit.
 - **Custom food**: A food record created or edited by the user, with nutrition values entered per 100 g and stored locally.
 - **Nutrition goal**: An effective-dated daily energy and macro target, entered manually or created from a TDEE estimate.
 - **Macro split**: The percentage of a daily calorie target assigned to protein, carbohydrate, and fat; it can be converted to gram targets.

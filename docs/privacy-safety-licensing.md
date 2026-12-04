@@ -18,7 +18,7 @@
 - Exercise illustrations are references, not individualized coaching. Encourage users to stop if they feel pain and consult a qualified trainer or clinician for form/injury concerns.
 - Do not claim rest notifications always make sound. Users can silence notifications, use Focus modes, revoke permission, or have device-specific scheduling restrictions.
 
-## AI meal image handling (later phase)
+## AI meal image handling
 
 - Make photo analysis opt-in and paid; disclose credit cost and that portion/nutrient values are estimates before upload.
 - Send image only to the configured processor through the backend. Do not retain raw image in app database, backend object storage, analytics, crash reports, or request logs.
