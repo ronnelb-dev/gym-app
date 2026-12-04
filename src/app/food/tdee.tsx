@@ -5,6 +5,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { Button, Card, Field, Heading, Label, Screen } from '@/components/AppUI';
 import { theme } from '@/constants/theme';
 import { getDatabase } from '@/lib/database';
+import { getWeightUnit as getGlobalWeightUnit, setWeightUnit as persistWeightUnit, type WeightUnit } from '@/lib/bodyWeight';
 import { getActiveNutritionGoal, getNutritionProfile, saveNutritionGoal, saveNutritionProfile, type NutritionGoal, type NutritionProfile } from '@/lib/nutritionRepository';
 import {
   calculateTdee,
@@ -53,7 +54,7 @@ export default function TdeeScreen() {
   const [age, setAge] = useState('');
   const [weight, setWeight] = useState('');
   const [height, setHeight] = useState('');
-  const [weightUnit, setWeightUnit] = useState<NutritionProfile['weight_unit']>('kg');
+  const [weightUnit, setWeightUnit] = useState<WeightUnit>('kg');
   const [heightUnit, setHeightUnit] = useState<NutritionProfile['height_unit']>('cm');
   const [formulaFactor, setFormulaFactor] = useState<FormulaFactor | null>(null);
   const [activityLevel, setActivityLevel] = useState<ActivityLevel | null>(null);
@@ -77,13 +78,13 @@ export default function TdeeScreen() {
     void (async () => {
       try {
         const db = await getDatabase();
-        const [profile, goal] = await Promise.all([getNutritionProfile(db), getActiveNutritionGoal(db, currentLocalDateKey())]);
+        const [profile, goal, displayUnit] = await Promise.all([getNutritionProfile(db), getActiveNutritionGoal(db, currentLocalDateKey()), getGlobalWeightUnit()]);
         if (!active) return;
+        setWeightUnit(displayUnit);
         if (profile) {
           setAge(profile.age_years ? String(profile.age_years) : '');
-          setWeightUnit(profile.weight_unit);
           setHeightUnit(profile.height_unit);
-          setWeight(profile.weight_kg ? String(roundToTenth(profile.weight_unit === 'lb' ? profile.weight_kg * 2.2046226218 : profile.weight_kg)) : '');
+          setWeight(profile.weight_kg ? String(roundToTenth(displayUnit === 'lb' ? profile.weight_kg * 2.2046226218 : profile.weight_kg)) : '');
           setHeight(profile.height_cm ? profile.height_unit === 'ft_in' ? formatFeetAndInches(profile.height_cm) : String(roundToTenth(profile.height_cm)) : '');
           setFormulaFactor(profile.formula_factor);
           setActivityLevel(profile.activity_level);
@@ -220,7 +221,7 @@ export default function TdeeScreen() {
       <Label>CALCULATOR INPUTS</Label>
       <Text style={styles.helper}>The Mifflin–St Jeor formula factor is a calculator setting, separate from gender identity. You can skip it and use a custom target.</Text>
       <Field label="Age (18+)" value={age} onChangeText={setAge} keyboardType="numeric" placeholder="Years" />
-      <View style={styles.row}><Field containerStyle={{ flex: 1 }} label={`Weight (${weightUnit})`} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder={weightUnit === 'kg' ? 'kg' : 'lb'} /><View style={styles.smallPills}>{(['kg', 'lb'] as const).map((unit) => <Text key={unit} accessibilityRole="button" onPress={() => { if (unit === weightUnit) return; const current = Number(weight); if (Number.isFinite(current) && current > 0) setWeight(String(roundToTenth(unit === 'lb' ? current * 2.2046226218 : current / 2.2046226218))); setWeightUnit(unit); }} style={[styles.unitPill, weightUnit === unit && styles.selectedPill]}>{unit}</Text>)}</View></View>
+      <View style={styles.row}><Field containerStyle={{ flex: 1 }} label={`Weight (${weightUnit})`} value={weight} onChangeText={setWeight} keyboardType="decimal-pad" placeholder={weightUnit === 'kg' ? 'kg' : 'lb'} /><View style={styles.smallPills}>{(['kg', 'lb'] as const).map((unit) => <Text key={unit} accessibilityRole="button" accessibilityState={{ selected: unit === weightUnit }} onPress={() => { if (unit === weightUnit) return; const current = Number(weight); if (Number.isFinite(current) && current > 0) setWeight(String(roundToTenth(unit === 'lb' ? current * 2.2046226218 : current / 2.2046226218))); setWeightUnit(unit); void persistWeightUnit(unit); }} style={[styles.unitPill, weightUnit === unit && styles.selectedPill]}>{unit}</Text>)}</View></View>
       <View style={styles.row}><Field containerStyle={{ flex: 1 }} label={heightUnit === 'cm' ? 'Height (cm)' : 'Height (ft and in)'} value={height} onChangeText={setHeight} keyboardType={heightUnit === 'cm' ? 'decimal-pad' : 'default'} placeholder={heightUnit === 'cm' ? 'cm' : `e.g. 5'8"`} /><View style={styles.smallPills}>{(['cm', 'ft_in'] as const).map((unit) => <Text key={unit} accessibilityRole="button" onPress={() => { if (unit === heightUnit) return; const currentCm = parseHeight(height, heightUnit); if (currentCm) setHeight(unit === 'cm' ? String(roundToTenth(currentCm)) : formatFeetAndInches(currentCm)); setHeightUnit(unit); }} style={[styles.unitPill, heightUnit === unit && styles.selectedPill]}>{unit === 'cm' ? 'cm' : 'ft/in'}</Text>)}</View></View>
       <Label>FORMULA FACTOR</Label>
       <View style={styles.pills}>{([{ value: 'male', label: 'Male equation' }, { value: 'female', label: 'Female equation' }] as const).map((factor) => <Text key={factor.value} accessibilityRole="button" onPress={() => setFormulaFactor(factor.value)} style={[styles.choice, formulaFactor === factor.value && styles.selectedPill]}>{factor.label}</Text>)}</View>

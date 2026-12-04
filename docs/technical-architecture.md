@@ -15,7 +15,7 @@
 1. **Presentation:** Expo Router screens; form validation and accessible controls.
 2. **Domain services:** Workout session, routine, food calculation, TDEE, rest timer, library search, and progress aggregation.
 3. **Local repositories:** SQLite queries, migrations, seed loading, transactions, and local asset/file handling.
-4. **Sync engine:** Outbox, retry/backoff, remote pagination/cursor, conflict policy, tombstones, and per-device sync state.
+4. **Sync engine:** SQLite trigger outbox, remote pagination/cursors, timestamp conflict handling, tombstones, and per-device sync state.
 5. **Backend:** Supabase Auth and RLS-protected Postgres data. Later, authenticated Edge Function/API for AI requests and credit accounting.
 6. **Native adapters:** Local notification scheduler, audio session/player, document picker, app lifecycle, and secure session persistence.
 
@@ -23,9 +23,9 @@
 
 - Read and write local data first. UI should not wait for cloud requests to show catalog, routine, workout, food log, or goals.
 - Every user-data change commits to SQLite before adding a sync outbox record.
-- A sync worker runs on app launch/resume and after connectivity returns; it batches changes and retries with backoff.
+- A sync worker runs on app launch/resume after the user explicitly links this device. It batches outbox changes; failures remain queued for the next resume or an explicit retry.
 - Remote writes are idempotent by UUID. RLS validates ownership; client-provided owner IDs are never trusted without an authenticated session.
-- On guest-to-account linking, upload local records transactionally where possible; report partial failures and allow retry without duplicate rows.
+- On guest-to-account linking, preserve local records and queue them for idempotent upload. Pull remote data first, then upload queued rows; newer timestamps win for the same record ID. Append-only workout sets and food logs retain distinct IDs.
 - Keep explicit “last synced” and pending/error indicators in the account/sync screen.
 
 ## Rest timer lifecycle
@@ -67,7 +67,7 @@
 
 - SQLite migration/seed failure: preserve the database, show recoverable startup error, and do not delete user data automatically.
 - Cloud unavailable: continue offline and retain outbox entries.
-- Sync conflict: use documented row timestamp rule and retain append-only logs as distinct records.
+- Sync conflict: keep the newer row by timestamp; rows queued locally after the remote version win. Retain append-only sets and food logs as distinct records.
 - Notification denied: no crash or blocked workout; explain limitation and provide Settings shortcut.
 - Imported file missing/unsupported: mark track unavailable with re-import action; do not remove playlist or exercise data.
 - AI provider failure: retain no image, do not consume credit, offer retry or manual food entry.

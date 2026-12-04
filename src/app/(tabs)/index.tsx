@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { useFocusEffect, router } from 'expo-router';
-import { Alert, Text, View, StyleSheet } from 'react-native';
+import { Alert, Pressable, Text, View, StyleSheet } from 'react-native';
 
 import { Button, Card, EmptyState, Heading, Label, Screen } from '@/components/AppUI';
 import { theme } from '@/constants/theme';
@@ -49,7 +49,7 @@ export default function TodayScreen() {
     <View style={styles.row}><Text style={styles.section}>Your routines</Text><Text onPress={() => router.push('/routine/new')} style={styles.link}>+ New routine</Text></View>
     {routines.length ? routines.map((routine) => <Card key={routine.id} style={styles.routine}><View style={{ flex: 1 }}><Text style={styles.cardTitle}>{routine.name}</Text><Text style={styles.meta}>{routine.exercise_count} exercises · {routine.rest_override_seconds ? `${routine.rest_override_seconds}s rest` : 'default rest'}</Text><View style={styles.routineActions}><Text accessibilityRole="button" onPress={() => router.push({ pathname: '/routine/new', params: { id: routine.id } })} style={styles.action}>Edit</Text><Text accessibilityRole="button" onPress={() => void duplicate(routine.id)} style={styles.action}>Duplicate</Text><Text accessibilityRole="button" onPress={() => archive(routine.id, routine.name)} style={styles.archive}>Archive</Text></View></View><Text accessibilityRole="button" onPress={() => void begin(routine.id)} style={styles.start}>Start →</Text></Card>) : <EmptyState title="No routines yet" body="Create a routine from the exercise catalog, then launch it here whenever you train." />}
     <Text style={styles.section}>Recent sessions</Text>
-    {recent.length ? recent.map((workout) => <Card key={workout.id}><Text style={styles.cardTitle}>{workout.name}</Text><Text style={styles.meta}>{new Date(workout.started_at).toLocaleDateString()} · {workout.exercise_count} exercises · {workout.set_count} sets</Text></Card>) : <Text style={styles.meta}>Completed workouts will show up here.</Text>}
+    {recent.length ? recent.map((workout) => <Pressable key={workout.id} accessibilityRole="button" accessibilityLabel={`Open ${workout.name} workout details`} onPress={() => router.push({ pathname: '/workout/[id]', params: { id: workout.id } })}><Card><Text style={styles.cardTitle}>{workout.name}</Text><Text style={styles.meta}>{new Date(workout.started_at).toLocaleDateString()} · {workout.exercise_count} exercises · {workout.set_count} sets</Text></Card></Pressable>) : <Text style={styles.meta}>Completed workouts will show up here.</Text>}
   </Screen>;
 }
 
